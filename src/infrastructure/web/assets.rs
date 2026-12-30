@@ -67,8 +67,14 @@ impl Assets {
         headers.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
         headers.insert(header::ETAG, asset.etag.parse().unwrap());
         headers.insert(header::CONTENT_TYPE, asset.content_type.parse().unwrap());
-        if request.method() == axum::http::Method::GET && result.status() == StatusCode::OK {
-            *result.body_mut() = Body::from(asset.body.clone());
+        if result.status() == StatusCode::OK {
+            // HEAD has no body, but tells the length of the file.
+            result
+                .headers_mut()
+                .insert(header::CONTENT_LENGTH, asset.body.len().into());
+            if request.method() == Method::GET {
+                *result.body_mut() = Body::from(asset.body.clone());
+            }
         }
         result
     }

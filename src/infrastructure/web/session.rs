@@ -13,7 +13,7 @@ const TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const LIMIT: usize = 10_000;
 
 /// A game that its requests play one after another.
-pub(super) type SharedGame = Arc<Mutex<Game>>;
+pub(super) type SharedGame = Arc<tokio::sync::Mutex<Game>>;
 
 #[derive(Default)]
 pub(super) struct Sessions(Mutex<HashMap<String, Entry>>);
@@ -36,22 +36,28 @@ impl Sessions {
     /// the browser, so that nobody can choose the session of another player.
     pub(super) fn insert(&self, game: SharedGame, now: Instant) -> String {
         let id = new_id();
+        self.store(id.clone(), game, now);
+        id
+    }
+
+    /// Stores a game under an ID that this server gave out. It pushes out the
+    /// oldest session only to make room for another one.
+    pub(super) fn store(&self, id: String, game: SharedGame, now: Instant) {
         let mut entries = self.entries();
         entries.retain(|_, entry| entry.is_live(now));
-        if entries.len() >= LIMIT {
+        if entries.len() >= LIMIT && !entries.contains_key(&id) {
             let oldest = entries.iter().min_by_key(|(_, entry)| entry.last_used);
             if let Some(oldest) = oldest.map(|(id, _)| id.clone()) {
                 entries.remove(&oldest);
             }
         }
         entries.insert(
-            id.clone(),
+            id,
             Entry {
                 game,
                 last_used: now,
             },
         );
-        id
     }
 
     fn entries(&self) -> MutexGuard<'_, HashMap<String, Entry>> {
@@ -86,7 +92,7 @@ mod tests {
     }
 
     fn game() -> SharedGame {
-        Arc::new(Mutex::new(Game::new(Arc::new(First))))
+        Arc::new(tokio::sync::Mutex::new(Game::new(Arc::new(First))))
     }
 
     #[test]
@@ -119,6 +125,8 @@ mod tests {
         }
         let later = start + Duration::from_secs(3);
         assert!(sessions.find(&first, later).is_some());
+        sessions.store(first.clone(), Arc::clone(&shared), later);
+        assert!(sessions.entries().contains_key(&second));
         assert_eq!(sessions.entries().len(), LIMIT);
         sessions.insert(shared, later);
         assert_eq!(sessions.entries().len(), LIMIT);

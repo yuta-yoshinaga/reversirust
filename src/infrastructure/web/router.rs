@@ -14,26 +14,34 @@ use axum::middleware::{self, Next};
 use axum::routing::{any, get, post};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::{Mutex, Semaphore};
+use tokio::time::timeout;
 
 const SESSION_NAME: &str = "cookie-name";
 const GAME_NAME: &str = "reversi-game";
 const MAX_AGE: i64 = 2_592_000;
+const MAX_BODY: usize = 1_048_576;
+const BODY_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 struct App {
     assets: Assets,
     sessions: Arc<Sessions>,
     picker: Arc<dyn Picker>,
+    /// Limits the games that are played at the same moment to the processors.
+    thinking: Arc<Semaphore>,
 }
 
 /// Builds the HTTP application with static files loaded into memory.
 pub fn router(public_dir: &Path, picker: Arc<dyn Picker>) -> std::io::Result<Router> {
+    let processors = std::thread::available_parallelism().map_or(1, usize::from);
     let state = App {
         assets: Assets::load(public_dir)?,
         sessions: Arc::new(Sessions::default()),
         picker,
+        thinking: Arc::new(Semaphore::new(processors)),
     };
     Ok(Router::new()
         .route(
@@ -72,15 +80,12 @@ async fn front_controller(State(app): State<App>, request: Request<Body>) -> Res
     let mut cookies = cookies(&headers);
     let session_id = cookies.remove(SESSION_NAME);
     let saved_game = cookies.remove(GAME_NAME);
-    let body = to_bytes(request.into_body(), 1_048_576)
-        .await
-        .unwrap_or_default();
-    // The CPU can think for a while, so keep it away from the threads that serve requests.
-    let result = tokio::task::spawn_blocking(move || {
-        execute(&app, session_id, saved_game, &parse_form(&body))
-    })
-    .await;
-    let Ok((reply, cookies)) = result else {
+    let body = to_bytes(request.into_body(), MAX_BODY);
+    let Ok(body) = timeout(BODY_TIMEOUT, body).await else {
+        return response(StatusCode::REQUEST_TIMEOUT, "", None);
+    };
+    let form = parse_form(&body.unwrap_or_default());
+    let Some((reply, cookies)) = execute(&app, session_id, saved_game, form).await else {
         return response(StatusCode::INTERNAL_SERVER_ERROR, "", None);
     };
     let status = match reply.status {
@@ -96,41 +101,69 @@ async fn front_controller(State(app): State<App>, request: Request<Body>) -> Res
 }
 
 /// Runs a command on the game of the session. There are no cookies to set when
-/// the player's game is lost: the page then starts a new one.
-fn execute(
+/// the player's game is lost: the page then starts a new one. Returns `None` if
+/// the command panicked.
+async fn execute(
     app: &App,
     session_id: Option<String>,
     saved_game: Option<String>,
-    form: &HashMap<String, String>,
-) -> (controller::Response, Option<Cookies>) {
+    form: HashMap<String, String>,
+) -> Option<(controller::Response, Option<Cookies>)> {
     let stored = session_id
         .as_deref()
         .and_then(|id| app.sessions.find(id, Instant::now()));
-    let is_stored = stored.is_some();
-    // The cookies outlive the stored game when the server restarts or removes it.
-    let mut lost = false;
-    let shared = stored.unwrap_or_else(|| {
+    // Requests wait here, not on a thread: otherwise many requests for one game
+    // could take every thread, and stop the games of all players.
+    let (shared, locked) = match stored {
+        Some(shared) => (Some(Arc::clone(&shared)), Some(shared.lock_owned().await)),
+        None => (None, None),
+    };
+    let permit = Arc::clone(&app.thinking).acquire_owned().await.ok()?;
+    let picker = Arc::clone(&app.picker);
+    let has_session = session_id.is_some();
+    // The CPU can think for a while, so keep it away from the threads that serve requests.
+    let (reply, saved, new_game) = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        if let Some(mut game) = locked {
+            let (reply, saved) = run(&form, &mut game, false);
+            return (reply, saved, None);
+        }
+        // The cookies outlive the stored game when the server restarts or removes it.
         let restored =
-            saved_game.and_then(|value| game_cookie::decode(&value, Arc::clone(&app.picker)).ok());
-        lost = session_id.is_some() && restored.is_none();
-        let game = restored.unwrap_or_else(|| Game::new(Arc::clone(&app.picker)));
-        Arc::new(Mutex::new(game))
-    });
-    let (reply, game) = {
-        let mut game = shared
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let reply = controller::execute(form, &mut game, lost);
-        (reply, (!game.ended()).then(|| game_cookie::encode(&game)))
-    };
+            saved_game.and_then(|value| game_cookie::decode(&value, Arc::clone(&picker)).ok());
+        let lost = has_session && restored.is_none();
+        let mut game = restored.unwrap_or_else(|| Game::new(picker));
+        let (reply, saved) = run(&form, &mut game, lost);
+        (reply, saved, Some(game))
+    })
+    .await
+    .ok()?;
     if reply.status == Status::Conflict {
-        return (reply, None);
+        return Some((reply, None));
     }
-    let session = match session_id {
-        Some(id) if is_stored => id,
-        _ => app.sessions.insert(shared, Instant::now()),
+    let now = Instant::now();
+    let session = match (session_id, shared, new_game) {
+        (Some(id), Some(shared), _) => {
+            // Others may have pushed it out in the meantime.
+            app.sessions.store(id.clone(), shared, now);
+            id
+        }
+        (_, _, Some(game)) => app.sessions.insert(Arc::new(Mutex::new(game)), now),
+        _ => return None,
     };
-    (reply, Some(Cookies { session, game }))
+    let game = saved;
+    Some((reply, Some(Cookies { session, game })))
+}
+
+/// Runs a command, and encodes the game for its cookie unless it has ended.
+fn run(
+    form: &HashMap<String, String>,
+    game: &mut Game,
+    lost: bool,
+) -> (controller::Response, Option<String>) {
+    let reply = controller::execute(form, game, lost);
+    let saved = (!game.ended()).then(|| game_cookie::encode(game));
+    (reply, saved)
 }
 
 struct Cookies {
@@ -182,18 +215,22 @@ fn parse_form(body: &[u8]) -> HashMap<String, String> {
     values
 }
 
+/// Reads the cookies. The first one of a name counts, because browsers send the
+/// one with the most specific path first.
 fn cookies(headers: &HeaderMap) -> HashMap<String, String> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        // One cookie that is not ASCII must not hide the others.
-        .flat_map(|line| line.as_bytes().split(|&byte| byte == b';'))
-        .filter_map(|part| {
+    let mut cookies = HashMap::new();
+    for line in headers.get_all(header::COOKIE) {
+        for part in line.as_bytes().split(|&byte| byte == b';') {
+            // One cookie that is not ASCII must not hide the others.
             let part = String::from_utf8_lossy(part);
-            let (name, value) = part.trim().split_once('=')?;
-            Some((name.to_owned(), value.to_owned()))
-        })
-        .collect()
+            if let Some((name, value)) = part.trim().split_once('=') {
+                cookies
+                    .entry(name.to_owned())
+                    .or_insert_with(|| value.to_owned());
+            }
+        }
+    }
+    cookies
 }
 
 fn same_site(headers: &HeaderMap) -> bool {
