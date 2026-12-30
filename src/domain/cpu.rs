@@ -139,6 +139,34 @@ mod tests {
         assert_eq!(*picker.calls.lock().unwrap(), [4]);
     }
 
+    // The recorded games in tests/golden.rs never reach this position.
+    #[test]
+    fn normal_takes_all_opposing_stones_rather_than_a_better_square() {
+        let mut board = Board::new(8).unwrap();
+        for y in 0..8 {
+            for x in 0..8 {
+                board.set_forcibly(None, p(y, x)).unwrap();
+            }
+        }
+        for (color, point) in [
+            (Color::Black, p(1, 2)),
+            (Color::Black, p(2, 3)),
+            (Color::White, p(1, 3)),
+            (Color::White, p(1, 4)),
+        ] {
+            board.set_forcibly(Some(color), point).unwrap();
+        }
+        // This move turns nothing here, but it refreshes the legal moves.
+        board.play(Color::Black, p(5, 3)).unwrap();
+        assert_eq!(board.legal_moves(Color::Black), [p(0, 3), p(0, 5), p(1, 5)]);
+        let picker = Fixed::new(0);
+        assert_eq!(
+            choose(&board, Level::Normal, Color::Black, 1, &picker),
+            Some(p(1, 5))
+        );
+        assert_eq!(*picker.calls.lock().unwrap(), [3]);
+    }
+
     #[test]
     fn stronger_levels_pick_from_search_candidates_after_initial_pick() {
         let board = Board::new(8).unwrap();

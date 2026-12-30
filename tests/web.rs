@@ -128,8 +128,55 @@ fn moves(body: &str) -> String {
         .to_owned()
 }
 
+async fn start_game(client: &mut Client, size: usize) {
+    let form = format!("func=setSetting&para=%7B%22Mode%22%3A1%2C%22MasuCnt%22%3A{size}%7D");
+    let reply = client.post(&form).await;
+    assert_eq!(reply.status, StatusCode::OK);
+}
+
+async fn play_until_end(client: &mut Client, size: usize) -> String {
+    let mut ended = false;
+    let mut last_moves = String::new();
+    for _ in 0..100 {
+        let mut progressed = false;
+        for square in 0..size * size {
+            let reply = client
+                .post(&format!(
+                    "func=reversiPlay&y={}&x={}",
+                    square / size,
+                    square % size
+                ))
+                .await;
+            if reply.body.contains("そのマスには置けません。") {
+                continue;
+            }
+            progressed = true;
+            if reply.body.contains("ゲーム終了") {
+                ended = true;
+                assert!(
+                    reply
+                        .headers
+                        .get_all(header::SET_COOKIE)
+                        .iter()
+                        .any(|cookie| {
+                            cookie.to_str().unwrap().starts_with("reversi-game=")
+                                && cookie.to_str().unwrap().contains("; Max-Age=0")
+                        })
+                );
+                last_moves = moves(&reply.body);
+                break;
+            }
+        }
+        if ended || !progressed {
+            break;
+        }
+    }
+    assert!(ended, "the {size}-square game did not end");
+    last_moves
+}
+
 #[tokio::test]
-async fn web_contract() {
+async fn cross_site_requests_are_refused() {
     let mut client = Client::new();
 
     for (name, headers, status, cookies) in [
@@ -183,7 +230,11 @@ async fn web_contract() {
         )
         .await;
     assert_eq!(link.status, StatusCode::NOT_FOUND);
+}
 
+#[tokio::test]
+async fn every_reply_has_the_security_headers() {
+    let mut client = Client::new();
     for path in ["/", "/js/func.js", "/version", "/missing"] {
         let reply = client.request(Method::GET, path, None, &[]).await;
         assert_eq!(reply.headers["x-content-type-options"], "nosniff", "{path}");
@@ -199,6 +250,11 @@ async fn web_contract() {
         .await;
     assert_eq!(denied.headers["x-content-type-options"], "nosniff");
     assert_eq!(denied.headers["referrer-policy"], "same-origin");
+}
+
+#[tokio::test]
+async fn the_page_and_the_version_are_served() {
+    let mut client = Client::new();
     let home = client.request(Method::GET, "/", None, &[]).await;
     assert_eq!(home.status, StatusCode::OK);
     assert!(!home.headers.contains_key(header::SET_COOKIE));
@@ -207,6 +263,32 @@ async fn web_contract() {
     assert_eq!(version.status, StatusCode::OK);
     assert_eq!(version.headers[header::CACHE_CONTROL], "no-store");
     assert!(version.body.ends_with('\n'));
+    for (path, expected) in [
+        ("/js/func.js", "javascript"),
+        ("/css/style.css", "text/css"),
+        ("/", "text/html"),
+    ] {
+        let reply = client.request(Method::GET, path, None, &[]).await;
+        assert!(
+            reply.headers[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .contains(expected),
+            "{path}: {:?}",
+            reply.headers[header::CONTENT_TYPE]
+        );
+    }
+    for path in ["/../Cargo.toml", "/%2e%2e/Cargo.toml"] {
+        assert_eq!(
+            client.request(Method::GET, path, None, &[]).await.status,
+            StatusCode::NOT_FOUND
+        );
+    }
+}
+
+#[tokio::test]
+async fn static_files_are_revalidated() {
+    let mut client = Client::new();
 
     for path in ["/", "/js/func.js", "/css/style.css"] {
         let first = client.request(Method::GET, path, None, &[]).await;
@@ -234,32 +316,12 @@ async fn web_contract() {
         assert_eq!(head.status, StatusCode::OK);
         assert!(head.body.is_empty());
     }
-    for (path, expected) in [
-        ("/js/func.js", "javascript"),
-        ("/css/style.css", "text/css"),
-        ("/", "text/html"),
-    ] {
-        let reply = client.request(Method::GET, path, None, &[]).await;
-        assert!(
-            reply.headers[header::CONTENT_TYPE]
-                .to_str()
-                .unwrap()
-                .contains(expected),
-            "{path}: {:?}",
-            reply.headers[header::CONTENT_TYPE]
-        );
-    }
-    for path in ["/../Cargo.toml", "/%2e%2e/Cargo.toml"] {
-        assert_eq!(
-            client.request(Method::GET, path, None, &[]).await.status,
-            StatusCode::NOT_FOUND
-        );
-    }
+}
 
-    let start = client
-        .post("func=setSetting&para=%7B%22Mode%22%3A1%2C%22MasuCnt%22%3A8%7D")
-        .await;
-    assert_eq!(start.status, StatusCode::OK);
+#[tokio::test]
+async fn a_game_continues_without_its_session() {
+    let mut client = Client::new();
+    start_game(&mut client, 8).await;
     let played = client.post("func=reversiPlay&y=2&x=4").await;
     assert_eq!(played.status, StatusCode::OK);
     let before = moves(&client.post("func=redraw").await.body);
@@ -268,13 +330,10 @@ async fn web_contract() {
     assert_eq!(resumed.status, StatusCode::OK);
     assert_eq!(moves(&resumed.body), before);
     assert_ne!(client.cookies["cookie-name"], "unknown-session");
-    client
-        .cookies
-        .insert("other-cookie".into(), "日本語".into());
-    let with_non_ascii_cookie = client.post("func=redraw").await;
-    assert_eq!(with_non_ascii_cookie.status, StatusCode::OK);
-    assert_eq!(moves(&with_non_ascii_cookie.body), before);
+}
 
+#[tokio::test]
+async fn a_lost_game_is_reported() {
     let mut lost = Client::new();
     lost.replace_session();
     for command in ["reset", "redraw", "undo", "reversiPlay"] {
@@ -289,9 +348,10 @@ async fn web_contract() {
             StatusCode::OK
         );
     }
+}
 
-    let valid_cookie = "2.1.2.1.1.1.1.8.0.";
-    let mut invalid_cookie_failures = Vec::new();
+#[tokio::test]
+async fn a_damaged_game_cookie_is_a_lost_game() {
     for malformed in [
         "",
         "1.1.2.1.1.1.1.8.1.",
@@ -301,13 +361,14 @@ async fn web_contract() {
         "2.1.9.1.1.1.1.8.1.",
         "2.-1.2.1.1.1.1.8.1.",
         "2.1.2.1.1.1.1.8.0.1",
-        "2.1.2.1.1.1.1.8.0.0000000000000000",
         "2.1.2.1.1.1.1.8.0.99",
         "2.1.2.1.1.1.1.8.0.9999",
         "2.1.2.1.1.1.1.8.0.0000000000000000",
         "2.1.2.1.1.1.1.8.0.0é!",
         "2.0.2.2.1.1.1.8.0.",
         "2.1.2.1.1.1.1.8.0.0A",
+        "2.0.1.2.1.1.1.8.0.",
+        "2.1.1.1.1.1.1.16.0.7A",
     ] {
         let mut broken = Client::new();
         broken
@@ -317,14 +378,22 @@ async fn web_contract() {
             .cookies
             .insert("reversi-game".into(), malformed.to_owned());
         let reply = broken.post("func=redraw").await;
-        if reply.status != StatusCode::CONFLICT {
-            invalid_cookie_failures.push(format!(
-                "cookie {malformed:?} returned {} (valid sample {valid_cookie})",
-                reply.status
-            ));
-        }
+        assert_eq!(reply.status, StatusCode::CONFLICT, "cookie {malformed:?}");
     }
 
+    let mut uppercase_moves = Client::new();
+    uppercase_moves
+        .cookies
+        .insert("cookie-name".into(), "unknown-session".into());
+    uppercase_moves
+        .cookies
+        .insert("reversi-game".into(), "2.1.1.1.1.1.1.16.0.".to_owned());
+    let reply = uppercase_moves.post("func=redraw").await;
+    assert_eq!(reply.status, StatusCode::OK, "cookie 2.1.1.1.1.1.1.16.0.");
+}
+
+#[tokio::test]
+async fn invalid_settings_change_nothing() {
     let mut setting = Client::new();
     setting
         .post("func=setSetting&para=%7B%22Mode%22%3A1%2C%22MasuCnt%22%3A8%7D")
@@ -335,52 +404,20 @@ async fn web_contract() {
         .await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
     assert_eq!(moves(&setting.post("func=redraw").await.body), baseline);
+}
 
+#[tokio::test]
+async fn the_game_cookie_ends_with_the_game() {
     let mut finished = Client::new();
-    finished
-        .post("func=setSetting&para=%7B%22Mode%22%3A1%2C%22MasuCnt%22%3A6%7D")
-        .await;
-    let mut ended = false;
-    let mut last_moves = String::new();
-    for _ in 0..100 {
-        let mut progressed = false;
-        for square in 0..36 {
-            let reply = finished
-                .post(&format!(
-                    "func=reversiPlay&y={}&x={}",
-                    square / 6,
-                    square % 6
-                ))
-                .await;
-            if reply.body.contains("そのマスには置けません。") {
-                continue;
-            }
-            progressed = true;
-            if reply.body.contains("ゲーム終了") {
-                ended = true;
-                assert!(
-                    reply
-                        .headers
-                        .get_all(header::SET_COOKIE)
-                        .iter()
-                        .any(
-                            |cookie| cookie.to_str().unwrap().starts_with("reversi-game=")
-                                && cookie.to_str().unwrap().contains("; Max-Age=0")
-                        )
-                );
-                last_moves = moves(&reply.body);
-                break;
-            }
-        }
-        if ended || !progressed {
-            break;
-        }
-    }
-    assert!(ended, "the six-square game did not end");
+    start_game(&mut finished, 6).await;
+    let last_moves = play_until_end(&mut finished, 6).await;
     let undo = finished.post("func=undo").await;
     assert_eq!(undo.status, StatusCode::OK);
     assert_eq!(moves(&undo.body), last_moves);
+}
 
+#[tokio::test]
+async fn cookies_are_secure_over_https() {
     for (proto, secure) in [("https", true), ("http", false), ("", false)] {
         let mut secure_client = Client::new();
         let reply = secure_client
@@ -404,7 +441,10 @@ async fn web_contract() {
             assert!(cookie.contains("; SameSite=Lax"));
         }
     }
+}
 
+#[tokio::test]
+async fn requests_of_one_session_run_one_after_another() {
     let mut concurrent = Client::new();
     concurrent
         .post("func=setSetting&para=%7B%22Mode%22%3A1%2C%22MasuCnt%22%3A8%7D")
@@ -440,9 +480,19 @@ async fn web_contract() {
         moves(&final_state.body).split_whitespace().count(),
         accepted
     );
-    assert!(
-        invalid_cookie_failures.is_empty(),
-        "{}",
-        invalid_cookie_failures.join("\n")
-    );
+}
+
+#[tokio::test]
+async fn japanese_cookie_values_preserve_the_session() {
+    let mut client = Client::new();
+    start_game(&mut client, 8).await;
+    let played = client.post("func=reversiPlay&y=2&x=4").await;
+    assert_eq!(played.status, StatusCode::OK);
+    let before = moves(&client.post("func=redraw").await.body);
+    client
+        .cookies
+        .insert("other-cookie".into(), "日本語".into());
+    let with_non_ascii_cookie = client.post("func=redraw").await;
+    assert_eq!(with_non_ascii_cookie.status, StatusCode::OK);
+    assert_eq!(moves(&with_non_ascii_cookie.body), before);
 }
