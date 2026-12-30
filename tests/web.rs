@@ -315,6 +315,11 @@ async fn static_files_are_revalidated() {
         let head = client.request(Method::HEAD, path, None, &[]).await;
         assert_eq!(head.status, StatusCode::OK);
         assert!(head.body.is_empty());
+        assert_eq!(
+            head.headers[header::CONTENT_LENGTH].to_str().unwrap(),
+            first.body.len().to_string(),
+            "{path}"
+        );
     }
 }
 
@@ -381,15 +386,57 @@ async fn a_damaged_game_cookie_is_a_lost_game() {
         assert_eq!(reply.status, StatusCode::CONFLICT, "cookie {malformed:?}");
     }
 
-    let mut uppercase_moves = Client::new();
-    uppercase_moves
-        .cookies
-        .insert("cookie-name".into(), "unknown-session".into());
-    uppercase_moves
-        .cookies
-        .insert("reversi-game".into(), "2.1.1.1.1.1.1.16.0.".to_owned());
-    let reply = uppercase_moves.post("func=redraw").await;
-    assert_eq!(reply.status, StatusCode::OK, "cookie 2.1.1.1.1.1.1.16.0.");
+    let mut game = Client::new();
+    start_game(&mut game, 16).await;
+    let mut alphabetic_cookie = None;
+    for _ in 0..256 {
+        for square in 0..16 * 16 {
+            let reply = game
+                .post(&format!(
+                    "func=reversiPlay&y={}&x={}",
+                    square / 16,
+                    square % 16
+                ))
+                .await;
+            assert_eq!(reply.status, StatusCode::OK);
+            if !reply.body.contains("そのマスには置けません。") {
+                let cookie = game.cookies["reversi-game"].clone();
+                let state = cookie.rsplit('.').next().unwrap();
+                if state.bytes().any(|byte| byte.is_ascii_alphabetic()) {
+                    alphabetic_cookie = Some(cookie);
+                    break;
+                }
+                if reply.body.contains("ゲーム終了") {
+                    break;
+                }
+            }
+        }
+        if alphabetic_cookie.is_some() || game.cookies["reversi-game"].is_empty() {
+            break;
+        }
+    }
+    let cookie = alphabetic_cookie.expect("legal play should reach a base-36 coordinate");
+    let expected_moves = moves(&game.post("func=redraw").await.body);
+    assert!(
+        expected_moves
+            .bytes()
+            .any(|byte| byte.is_ascii_alphabetic())
+    );
+
+    game.replace_session();
+    game.cookies.insert("reversi-game".into(), cookie.clone());
+    let resumed = game.post("func=redraw").await;
+    assert_eq!(resumed.status, StatusCode::OK);
+    assert_eq!(moves(&resumed.body), expected_moves);
+
+    let (prefix, state) = cookie.rsplit_once('.').unwrap();
+    game.cookies.insert(
+        "reversi-game".into(),
+        format!("{prefix}.{}", state.to_ascii_uppercase()),
+    );
+    game.replace_session();
+    let rejected = game.post("func=redraw").await;
+    assert_eq!(rejected.status, StatusCode::CONFLICT);
 }
 
 #[tokio::test]
@@ -398,12 +445,18 @@ async fn invalid_settings_change_nothing() {
     setting
         .post("func=setSetting&para=%7B%22Mode%22%3A1%2C%22MasuCnt%22%3A8%7D")
         .await;
-    let baseline = moves(&setting.post("func=redraw").await.body);
+    let played = setting.post("func=reversiPlay&y=2&x=4").await;
+    assert_eq!(played.status, StatusCode::OK);
+    let before = setting.post("func=redraw").await;
+    let baseline_moves = moves(&before.body);
+    assert!(!baseline_moves.is_empty());
     let bad = setting
         .post("func=setSetting&para=%7B%22Mode%22%3A1%2C%22MasuCnt%22%3A21%7D")
         .await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
-    assert_eq!(moves(&setting.post("func=redraw").await.body), baseline);
+    let after = setting.post("func=redraw").await;
+    assert_eq!(after.body, before.body);
+    assert_eq!(moves(&after.body), baseline_moves);
 }
 
 #[tokio::test]
@@ -475,6 +528,7 @@ async fn requests_of_one_session_run_one_after_another() {
             accepted += 1;
         }
     }
+    assert_eq!(accepted, 1);
     let final_state = concurrent.post("func=redraw").await;
     assert_eq!(
         moves(&final_state.body).split_whitespace().count(),
@@ -489,10 +543,30 @@ async fn japanese_cookie_values_preserve_the_session() {
     let played = client.post("func=reversiPlay&y=2&x=4").await;
     assert_eq!(played.status, StatusCode::OK);
     let before = moves(&client.post("func=redraw").await.body);
+    let session = client.cookies["cookie-name"].clone();
+    client.cookies.remove("reversi-game");
     client
         .cookies
         .insert("other-cookie".into(), "日本語".into());
-    let with_non_ascii_cookie = client.post("func=redraw").await;
-    assert_eq!(with_non_ascii_cookie.status, StatusCode::OK);
-    assert_eq!(moves(&with_non_ascii_cookie.body), before);
+    let resumed = client.post("func=redraw").await;
+    assert_eq!(resumed.status, StatusCode::OK);
+    assert_eq!(moves(&resumed.body), before);
+    assert_eq!(client.cookies["cookie-name"], session);
+}
+
+#[tokio::test]
+async fn first_duplicate_cookie_name_is_used() {
+    let mut client = Client::new();
+    start_game(&mut client, 8).await;
+    let session = client.cookies["cookie-name"].clone();
+    let request = Request::post("/FrontController")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(
+            header::COOKIE,
+            format!("cookie-name={session}; cookie-name=unknown"),
+        )
+        .body(Body::from("func=redraw"))
+        .unwrap();
+    let response = client.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
 }

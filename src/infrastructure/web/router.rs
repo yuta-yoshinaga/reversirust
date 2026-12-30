@@ -301,4 +301,40 @@ mod tests {
             assert_eq!(same_site(&headers), allowed);
         }
     }
+
+    struct First;
+
+    impl Picker for First {
+        fn pick(&self, _: usize) -> usize {
+            0
+        }
+    }
+
+    #[tokio::test]
+    async fn requests_that_wait_for_one_game_do_not_stop_the_others() {
+        let app = App {
+            assets: Assets::load(Path::new("public")).unwrap(),
+            sessions: Arc::new(Sessions::default()),
+            picker: Arc::new(First),
+            thinking: Arc::new(Semaphore::new(1)),
+        };
+        let game = Arc::new(Mutex::new(Game::new(Arc::new(First))));
+        let id = app.sessions.insert(Arc::clone(&game), Instant::now());
+        let busy = game.lock().await;
+        // More than the 512 threads that tokio has for blocking work.
+        let waiting: Vec<_> = (0..600)
+            .map(|_| {
+                let (app, id) = (app.clone(), id.clone());
+                tokio::spawn(async move { execute(&app, Some(id), None, HashMap::new()).await })
+            })
+            .collect();
+        tokio::task::yield_now().await;
+        let other = execute(&app, None, None, HashMap::new());
+        let other = timeout(Duration::from_secs(5), other).await;
+        drop(busy);
+        assert!(other.expect("another player had to wait").is_some());
+        for request in waiting {
+            assert!(request.await.unwrap().is_some());
+        }
+    }
 }
