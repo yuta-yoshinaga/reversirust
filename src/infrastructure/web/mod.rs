@@ -12,7 +12,7 @@ use crate::domain::Picker;
 use rand::RngExt;
 use std::sync::Arc;
 
-/// Picks CPU moves with the operating system random number generator.
+/// Picks CPU moves with the default random number generator.
 pub struct RandomPicker;
 
 impl Picker for RandomPicker {

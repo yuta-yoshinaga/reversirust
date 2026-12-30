@@ -1,105 +1,73 @@
-//! In-memory sessions and per-game serialization.
+//! Sessions in memory.
+//!
+//! A restart loses them, and then the game comes back from its cookie. So may a
+//! session that is idle for long or one too many.
 
-use crate::domain::{Game, Picker};
+use crate::domain::Game;
+use rand::Rng;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const LIMIT: usize = 10_000;
 
-pub(super) struct Sessions {
-    entries: Mutex<HashMap<String, Entry>>,
-    ttl: Duration,
-    limit: usize,
-}
+/// A game that its requests play one after another.
+pub(super) type SharedGame = Arc<Mutex<Game>>;
 
-pub(super) struct Session {
-    pub(super) game: Arc<Mutex<Game>>,
-    pub(super) lost: bool,
-}
+#[derive(Default)]
+pub(super) struct Sessions(Mutex<HashMap<String, Entry>>);
 
 struct Entry {
-    game: Arc<Mutex<Game>>,
+    game: SharedGame,
     last_used: Instant,
 }
 
 impl Sessions {
-    pub(super) fn new() -> Self {
-        Self {
-            entries: Mutex::new(HashMap::new()),
-            ttl: TTL,
-            limit: LIMIT,
-        }
+    /// Returns the game of a session that has not expired.
+    pub(super) fn find(&self, id: &str, now: Instant) -> Option<SharedGame> {
+        let mut entries = self.entries();
+        let entry = entries.get_mut(id).filter(|entry| entry.is_live(now))?;
+        entry.last_used = now;
+        Some(Arc::clone(&entry.game))
     }
 
-    pub(super) fn get_or_restore(
-        &self,
-        id: Option<&str>,
-        picker: Arc<dyn Picker>,
-        restored: Option<Game>,
-    ) -> (String, Session) {
-        self.get_at(id, picker, Instant::now(), restored)
-    }
-
-    fn get_at(
-        &self,
-        id: Option<&str>,
-        picker: Arc<dyn Picker>,
-        now: Instant,
-        restored: Option<Game>,
-    ) -> (String, Session) {
-        let mut entries = self
-            .entries
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        entries.retain(|_, entry| now.duration_since(entry.last_used) < self.ttl);
-        if let Some(id) = id
-            && let Some(entry) = entries.get_mut(id)
-        {
-            entry.last_used = now;
-            return (
-                id.to_owned(),
-                Session {
-                    game: Arc::clone(&entry.game),
-                    lost: false,
-                },
-            );
-        }
-        let fresh_id = new_id();
-        let lost = id.is_some() && restored.is_none();
-        let game = Arc::new(Mutex::new(restored.unwrap_or_else(|| Game::new(picker))));
-        if entries.len() >= self.limit
-            && let Some(oldest) = entries
-                .iter()
-                .min_by_key(|(_, entry)| entry.last_used)
-                .map(|(id, _)| id.clone())
-        {
-            entries.remove(&oldest);
+    /// Stores a game under a new ID and returns the ID. It never takes an ID from
+    /// the browser, so that nobody can choose the session of another player.
+    pub(super) fn insert(&self, game: SharedGame, now: Instant) -> String {
+        let id = new_id();
+        let mut entries = self.entries();
+        entries.retain(|_, entry| entry.is_live(now));
+        if entries.len() >= LIMIT {
+            let oldest = entries.iter().min_by_key(|(_, entry)| entry.last_used);
+            if let Some(oldest) = oldest.map(|(id, _)| id.clone()) {
+                entries.remove(&oldest);
+            }
         }
         entries.insert(
-            fresh_id.clone(),
+            id.clone(),
             Entry {
-                game: Arc::clone(&game),
+                game,
                 last_used: now,
             },
         );
-        (fresh_id, Session { game, lost })
+        id
     }
 
-    #[cfg(test)]
-    fn with_clock(capacity: usize, ttl: Duration, now: Instant) -> Self {
-        let _ = now;
-        Self {
-            entries: Mutex::new(HashMap::new()),
-            ttl,
-            limit: capacity,
-        }
+    fn entries(&self) -> MutexGuard<'_, HashMap<String, Entry>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl Entry {
+    fn is_live(&self, now: Instant) -> bool {
+        now.duration_since(self.last_used) < TTL
     }
 }
 
 fn new_id() -> String {
-    use rand::Rng;
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -108,6 +76,7 @@ fn new_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::Picker;
 
     struct First;
     impl Picker for First {
@@ -116,40 +85,49 @@ mod tests {
         }
     }
 
+    fn game() -> SharedGame {
+        Arc::new(Mutex::new(Game::new(Arc::new(First))))
+    }
+
     #[test]
-    fn expires_idle_sessions_and_evicts_oldest_at_capacity() {
+    fn a_session_expires_a_day_after_its_last_use() {
+        let sessions = Sessions::default();
         let start = Instant::now();
-        let picker: Arc<dyn Picker> = Arc::new(First);
-        let store = Sessions::with_clock(2, Duration::from_secs(10), start);
-        let (first, _) = store.get_at(None, Arc::clone(&picker), start, None);
-        let (second, _) = store.get_at(
-            None,
-            Arc::clone(&picker),
-            start + Duration::from_secs(1),
-            None,
+        let id = sessions.insert(game(), start);
+        let used = start + TTL - Duration::from_secs(1);
+        assert!(sessions.find(&id, used).is_some());
+        assert!(
+            sessions
+                .find(&id, used + TTL - Duration::from_secs(1))
+                .is_some()
         );
-        let (_, _) = store.get_at(
-            Some(&first),
-            Arc::clone(&picker),
-            start + Duration::from_secs(2),
-            None,
-        );
-        let (third, _) = store.get_at(
-            None,
-            Arc::clone(&picker),
-            start + Duration::from_secs(3),
-            None,
-        );
-        assert!(store.entries.lock().unwrap().contains_key(&first));
-        assert!(!store.entries.lock().unwrap().contains_key(&second));
-        assert!(store.entries.lock().unwrap().contains_key(&third));
-        let (_, lost) = store.get_at(
-            Some(&first),
-            Arc::clone(&picker),
-            start + Duration::from_secs(13),
-            None,
-        );
-        assert!(lost.lost);
-        assert_eq!(store.entries.lock().unwrap().len(), 1);
+        // Nothing has removed it yet, but it must not count as stored.
+        assert!(sessions.find(&id, used + 3 * TTL).is_none());
+        sessions.insert(game(), used + 3 * TTL);
+        assert_eq!(sessions.entries().len(), 1);
+    }
+
+    #[test]
+    fn only_a_new_session_pushes_out_the_oldest() {
+        let sessions = Sessions::default();
+        let start = Instant::now();
+        let shared = game();
+        let first = sessions.insert(Arc::clone(&shared), start);
+        let second = sessions.insert(Arc::clone(&shared), start + Duration::from_secs(1));
+        for _ in 2..LIMIT {
+            sessions.insert(Arc::clone(&shared), start + Duration::from_secs(2));
+        }
+        let later = start + Duration::from_secs(3);
+        assert!(sessions.find(&first, later).is_some());
+        assert_eq!(sessions.entries().len(), LIMIT);
+        sessions.insert(shared, later);
+        assert_eq!(sessions.entries().len(), LIMIT);
+        assert!(sessions.find(&first, later).is_some());
+        assert!(sessions.find(&second, later).is_none());
+    }
+
+    #[test]
+    fn an_unknown_id_has_no_game() {
+        assert!(Sessions::default().find("", Instant::now()).is_none());
     }
 }

@@ -1,6 +1,6 @@
 //! Immutable static files loaded at startup.
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::http::{Method, Request, Response, StatusCode, header};
 use mime_guess::MimeGuess;
 use sha2::{Digest, Sha256};
@@ -13,7 +13,7 @@ use std::sync::Arc;
 pub(super) struct Assets(Arc<HashMap<String, Asset>>);
 
 struct Asset {
-    body: Vec<u8>,
+    body: Bytes,
     etag: String,
     content_type: String,
 }
@@ -45,15 +45,24 @@ impl Assets {
             return missing;
         };
         let mut result = Response::new(Body::empty());
-        *result.status_mut() = if request
-            .headers()
-            .get(header::IF_NONE_MATCH)
-            .is_some_and(|v| v == asset.etag.as_str())
-        {
-            StatusCode::NOT_MODIFIED
-        } else {
-            StatusCode::OK
-        };
+        *result.status_mut() =
+            if request
+                .headers()
+                .get_all(header::IF_NONE_MATCH)
+                .iter()
+                .any(|value| {
+                    value.to_str().ok().is_some_and(|tags| {
+                        tags.split(',').any(|tag| {
+                            let tag = tag.trim();
+                            tag == "*" || tag.strip_prefix("W/").unwrap_or(tag) == asset.etag
+                        })
+                    })
+                })
+            {
+                StatusCode::NOT_MODIFIED
+            } else {
+                StatusCode::OK
+            };
         let headers = result.headers_mut();
         headers.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
         headers.insert(header::ETAG, asset.etag.parse().unwrap());
@@ -79,7 +88,7 @@ fn load_dir(
         } else if metadata.is_file() {
             let relative = path.strip_prefix(root).expect("walked under root");
             let key = format!("/{}", relative.to_string_lossy().replace('\\', "/"));
-            let body = fs::read(&path)?;
+            let body = Bytes::from(fs::read(&path)?);
             let digest = Sha256::digest(&body);
             let etag = format!(
                 "\"{}\"",

@@ -5,7 +5,7 @@ use super::game_cookie;
 use super::session::Sessions;
 use super::version;
 use crate::adapter::controller::{self, Status};
-use crate::domain::Picker;
+use crate::domain::{Game, Picker};
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::State;
@@ -14,7 +14,8 @@ use axum::middleware::{self, Next};
 use axum::routing::{any, get, post};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 const SESSION_NAME: &str = "cookie-name";
 const GAME_NAME: &str = "reversi-game";
@@ -31,7 +32,7 @@ struct App {
 pub fn router(public_dir: &Path, picker: Arc<dyn Picker>) -> std::io::Result<Router> {
     let state = App {
         assets: Assets::load(public_dir)?,
-        sessions: Arc::new(Sessions::new()),
+        sessions: Arc::new(Sessions::default()),
         picker,
     };
     Ok(Router::new()
@@ -68,54 +69,96 @@ async fn front_controller(State(app): State<App>, request: Request<Body>) -> Res
     let secure = headers
         .get("x-forwarded-proto")
         .is_some_and(|value| value == "https");
-    let cookie_values = cookies(&headers);
-    let id = cookie_values.get(SESSION_NAME).map(String::as_str);
-    let restored = cookie_values
-        .get(GAME_NAME)
-        .and_then(|value| game_cookie::decode(value, Arc::clone(&app.picker)).ok());
-    let (id, session) = app
-        .sessions
-        .get_or_restore(id, Arc::clone(&app.picker), restored);
+    let mut cookies = cookies(&headers);
+    let session_id = cookies.remove(SESSION_NAME);
+    let saved_game = cookies.remove(GAME_NAME);
     let body = to_bytes(request.into_body(), 1_048_576)
         .await
         .unwrap_or_default();
-    let form = parse_form(&body);
-    let game = Arc::clone(&session.game);
-    let lost = session.lost;
+    // The CPU can think for a while, so keep it away from the threads that serve requests.
     let result = tokio::task::spawn_blocking(move || {
-        let mut game = game.lock().unwrap_or_else(|poison| poison.into_inner());
-        let reply = controller::execute(&form, &mut game, lost);
-        (reply, game_cookie::encode(&game), game.ended())
+        execute(&app, session_id, saved_game, &parse_form(&body))
     })
     .await;
-    let Ok((reply, saved_game, ended)) = result else {
+    let Ok((reply, cookies)) = result else {
         return response(StatusCode::INTERNAL_SERVER_ERROR, "", None);
     };
-    if reply.status == Status::Conflict {
-        return response(StatusCode::CONFLICT, &reply.body, Some("application/json"));
-    }
     let status = match reply.status {
         Status::Ok => StatusCode::OK,
         Status::BadRequest => StatusCode::BAD_REQUEST,
         Status::Conflict => StatusCode::CONFLICT,
     };
     let mut result = response(status, &reply.body, Some("application/json"));
-    let secure_attr = if secure { "; Secure" } else { "" };
-    let session_cookie = format!(
-        "{SESSION_NAME}={id}; Path=/; Max-Age={MAX_AGE}; HttpOnly; SameSite=Lax{secure_attr}"
-    );
+    if let Some(cookies) = cookies {
+        cookies.set(result.headers_mut(), secure);
+    }
     result
-        .headers_mut()
-        .append(header::SET_COOKIE, session_cookie.parse().unwrap());
-    let game_value = if ended { String::new() } else { saved_game };
-    let max_age = if ended { 0 } else { MAX_AGE };
-    let game_line = format!(
-        "{GAME_NAME}={game_value}; Path=/FrontController; Max-Age={max_age}; HttpOnly{secure_attr}; SameSite=Lax"
-    );
-    result
-        .headers_mut()
-        .append(header::SET_COOKIE, game_line.parse().unwrap());
-    result
+}
+
+/// Runs a command on the game of the session. There are no cookies to set when
+/// the player's game is lost: the page then starts a new one.
+fn execute(
+    app: &App,
+    session_id: Option<String>,
+    saved_game: Option<String>,
+    form: &HashMap<String, String>,
+) -> (controller::Response, Option<Cookies>) {
+    let stored = session_id
+        .as_deref()
+        .and_then(|id| app.sessions.find(id, Instant::now()));
+    let is_stored = stored.is_some();
+    // The cookies outlive the stored game when the server restarts or removes it.
+    let mut lost = false;
+    let shared = stored.unwrap_or_else(|| {
+        let restored =
+            saved_game.and_then(|value| game_cookie::decode(&value, Arc::clone(&app.picker)).ok());
+        lost = session_id.is_some() && restored.is_none();
+        let game = restored.unwrap_or_else(|| Game::new(Arc::clone(&app.picker)));
+        Arc::new(Mutex::new(game))
+    });
+    let (reply, game) = {
+        let mut game = shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let reply = controller::execute(form, &mut game, lost);
+        (reply, (!game.ended()).then(|| game_cookie::encode(&game)))
+    };
+    if reply.status == Status::Conflict {
+        return (reply, None);
+    }
+    let session = match session_id {
+        Some(id) if is_stored => id,
+        _ => app.sessions.insert(shared, Instant::now()),
+    };
+    (reply, Some(Cookies { session, game }))
+}
+
+struct Cookies {
+    session: String,
+    /// The unfinished game, or `None` when there is nothing to continue.
+    game: Option<String>,
+}
+
+impl Cookies {
+    fn set(&self, headers: &mut HeaderMap, secure: bool) {
+        let secure = if secure { "; Secure" } else { "" };
+        let (game, game_age) = match &self.game {
+            Some(game) => (game.as_str(), MAX_AGE),
+            None => ("", 0),
+        };
+        for (name, value, path, age) in [
+            (SESSION_NAME, self.session.as_str(), "/", MAX_AGE),
+            (GAME_NAME, game, "/FrontController", game_age),
+        ] {
+            let line = format!(
+                "{name}={value}; Path={path}; Max-Age={age}; HttpOnly{secure}; SameSite=Lax"
+            );
+            headers.append(
+                header::SET_COOKIE,
+                line.parse().expect("the values are plain ASCII"),
+            );
+        }
+    }
 }
 
 fn response(status: StatusCode, body: &str, content_type: Option<&str>) -> Response<Body> {
