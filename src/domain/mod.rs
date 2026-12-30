@@ -1,13 +1,15 @@
 //! Reversi colors, settings, board rules, and domain events.
 
-pub mod board;
-pub mod color;
-pub mod event;
-pub mod setting;
+mod board;
+mod color;
+mod event;
+mod game;
+mod setting;
 
 pub use board::{Board, Mark, Point};
 pub use color::Color;
 pub use event::Event;
+pub use game::{Game, Move};
 pub use setting::{Assist, Level, Mode, Setting, Speed};
 
 /// Selects an index from a nonempty choice list for deterministic game tests.
@@ -16,5 +18,5 @@ pub trait Picker: Send + Sync {
     fn pick(&self, n: usize) -> usize;
 }
 
-pub mod cpu;
-pub mod search;
+mod cpu;
+mod search;

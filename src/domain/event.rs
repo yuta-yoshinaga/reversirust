@@ -1,6 +1,6 @@
 //! Domain events emitted for page drawing and game summaries.
 
-use super::{Color, Point, setting::Level};
+use super::{Color, Mark, Point, setting::Level};
 
 /// One of the eight events understood by the Reversi page.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -11,8 +11,8 @@ pub enum Event {
         point: Point,
         /// Stone on the square.
         stone: Option<Color>,
-        /// Legal marker, zero through two.
-        mark: u8,
+        /// Whether a move there is legal.
+        mark: Mark,
         /// Opponent stones captured by this move.
         count: usize,
     },
