@@ -1,0 +1,7 @@
+target
+.git
+tests
+.claude
+.agents
+docs
+*.md

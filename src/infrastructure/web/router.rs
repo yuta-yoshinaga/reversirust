@@ -186,9 +186,10 @@ fn cookies(headers: &HeaderMap) -> HashMap<String, String> {
     headers
         .get_all(header::COOKIE)
         .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|line| line.split(';'))
+        // One cookie that is not ASCII must not hide the others.
+        .flat_map(|line| line.as_bytes().split(|&byte| byte == b';'))
         .filter_map(|part| {
+            let part = String::from_utf8_lossy(part);
             let (name, value) = part.trim().split_once('=')?;
             Some((name.to_owned(), value.to_owned()))
         })
