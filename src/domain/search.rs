@@ -382,4 +382,115 @@ mod tests {
         ]);
         assert!(better > worse);
     }
+
+    #[test]
+    fn estimate_covers_all_go_reference_positions_and_is_symmetric() {
+        let position = |stones: &[(usize, usize, Option<Color>)]| {
+            let mut board = Board::new(8).unwrap();
+            for y in 0..8 {
+                for x in 0..8 {
+                    board.set_forcibly(None, Point { y, x }).unwrap();
+                }
+            }
+            for &(y, x, color) in stones {
+                board.set_forcibly(color, Point { y, x }).unwrap();
+            }
+            let black = Search::new(&board, SEARCH_BUDGET).estimate(Color::Black);
+            let white = Search::new(&board, SEARCH_BUDGET).estimate(Color::White);
+            assert_eq!(black, -white);
+            black
+        };
+        for (better, worse) in [
+            (
+                &[
+                    (3, 2, Some(Color::White)),
+                    (3, 3, Some(Color::Black)),
+                    (3, 4, Some(Color::White)),
+                    (5, 5, Some(Color::Black)),
+                ][..],
+                &[
+                    (3, 2, Some(Color::Black)),
+                    (3, 3, Some(Color::White)),
+                    (3, 4, Some(Color::Black)),
+                    (5, 5, Some(Color::White)),
+                ][..],
+            ),
+            (
+                &[
+                    (2, 5, Some(Color::Black)),
+                    (4, 3, Some(Color::Black)),
+                    (4, 4, Some(Color::White)),
+                ][..],
+                &[
+                    (1, 1, Some(Color::Black)),
+                    (4, 3, Some(Color::Black)),
+                    (4, 4, Some(Color::White)),
+                ][..],
+            ),
+            (
+                &[
+                    (0, 0, Some(Color::White)),
+                    (1, 1, Some(Color::Black)),
+                    (4, 3, Some(Color::Black)),
+                    (4, 4, Some(Color::White)),
+                ][..],
+                &[
+                    (0, 0, Some(Color::White)),
+                    (1, 6, Some(Color::Black)),
+                    (4, 3, Some(Color::Black)),
+                    (4, 4, Some(Color::White)),
+                ][..],
+            ),
+        ] {
+            assert!(position(better) > position(worse));
+        }
+    }
+
+    #[test]
+    fn shallow_search_takes_a_corner_from_both_sides_and_board_sizes() {
+        for size in [6, 8, 16] {
+            let last = size - 1;
+            for (corner, line) in [
+                (
+                    Point { y: 0, x: 0 },
+                    [Point { y: 0, x: 1 }, Point { y: 0, x: 2 }],
+                ),
+                (
+                    Point { y: last, x: last },
+                    [
+                        Point {
+                            y: last - 1,
+                            x: last,
+                        },
+                        Point {
+                            y: last - 2,
+                            x: last,
+                        },
+                    ],
+                ),
+            ] {
+                let mut board = Board::new(size).unwrap();
+                for y in 0..size {
+                    for x in 0..size {
+                        board.set_forcibly(None, Point { y, x }).unwrap();
+                    }
+                }
+                board.set_forcibly(Some(Color::Black), line[0]).unwrap();
+                board.set_forcibly(Some(Color::White), line[1]).unwrap();
+                let mut search = Search::new(&board, 1);
+                let moves: Vec<_> = (0..size)
+                    .flat_map(|y| (0..size).map(move |x| Point { y, x }))
+                    .filter(|&point| search.legal(search.at(point), Color::White))
+                    .map(|point| search.at(point))
+                    .collect();
+                let chosen = search.best(&moves, Color::White);
+                assert_eq!(chosen.len(), 1);
+                let at = moves[chosen[0]];
+                assert_eq!(
+                    (at / search.width - 1, at % search.width - 1),
+                    (corner.y, corner.x)
+                );
+            }
+        }
+    }
 }

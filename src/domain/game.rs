@@ -506,3 +506,81 @@ impl Game {
         self.show_message("ゲーム終了", &text);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct First;
+
+    impl Picker for First {
+        fn pick(&self, _: usize) -> usize {
+            0
+        }
+    }
+
+    fn game() -> Game {
+        Game::new(Arc::new(First))
+    }
+
+    #[test]
+    fn moves_event_tracks_play_illegal_move_and_undo() {
+        let mut game = game();
+        game.start(Setting {
+            mode: Mode::TwoPlayers,
+            ..Setting::default()
+        })
+        .unwrap();
+        let mut events = game.take_events();
+        assert!(events.iter().any(
+            |event| matches!(event, Event::Moves { moves, can_undo: false } if moves.is_empty())
+        ));
+        game.play(2, 4);
+        events = game.take_events();
+        assert!(events.iter().any(
+            |event| matches!(event, Event::Moves { moves, can_undo: true } if moves == "1e3")
+        ));
+        game.play(2, 5);
+        events = game.take_events();
+        assert!(events.iter().any(
+            |event| matches!(event, Event::Moves { moves, can_undo: true } if moves == "1e3 2f3")
+        ));
+        game.play(0, 0);
+        events = game.take_events();
+        assert!(events.iter().any(
+            |event| matches!(event, Event::Moves { moves, can_undo: true } if moves == "1e3 2f3")
+        ));
+        game.undo();
+        assert!(game.take_events().iter().any(
+            |event| matches!(event, Event::Moves { moves, can_undo: true } if moves == "1e3")
+        ));
+    }
+
+    #[test]
+    fn replay_rejects_invalid_sequences_and_restores_valid_moves() {
+        let setting = Setting {
+            mode: Mode::TwoPlayers,
+            ..Setting::default()
+        };
+        assert!(
+            Game::replay(
+                setting.clone(),
+                &[Point { y: 0, x: 0 }],
+                false,
+                Arc::new(First)
+            )
+            .is_err()
+        );
+        let restored =
+            Game::replay(setting, &[Point { y: 2, x: 4 }], false, Arc::new(First)).unwrap();
+        assert_eq!(
+            restored.moves(),
+            &[Move {
+                color: Color::Black,
+                point: Point { y: 2, x: 4 }
+            }]
+        );
+        assert_eq!(restored.turn, Color::White);
+        assert!(restored.events.is_empty());
+    }
+}

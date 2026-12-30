@@ -268,6 +268,12 @@ async fn web_contract() {
     assert_eq!(resumed.status, StatusCode::OK);
     assert_eq!(moves(&resumed.body), before);
     assert_ne!(client.cookies["cookie-name"], "unknown-session");
+    client
+        .cookies
+        .insert("other-cookie".into(), "日本語".into());
+    let with_non_ascii_cookie = client.post("func=redraw").await;
+    assert_eq!(with_non_ascii_cookie.status, StatusCode::OK);
+    assert_eq!(moves(&with_non_ascii_cookie.body), before);
 
     let mut lost = Client::new();
     lost.replace_session();
@@ -300,6 +306,8 @@ async fn web_contract() {
         "2.1.2.1.1.1.1.8.0.9999",
         "2.1.2.1.1.1.1.8.0.0000000000000000",
         "2.1.2.1.1.1.1.8.0.0é!",
+        "2.0.2.2.1.1.1.8.0.",
+        "2.1.2.1.1.1.1.8.0.0A",
     ] {
         let mut broken = Client::new();
         broken
