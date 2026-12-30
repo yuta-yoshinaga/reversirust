@@ -28,7 +28,7 @@ pub enum Event {
         text: String,
     },
     /// Waits for a number of milliseconds.
-    Wait(u64),
+    Wait(i64),
     /// Marks the previous move, or clears the mark.
     LastMove(Option<Point>),
     /// Announces the winner and optional CPU record context.
@@ -47,46 +47,4 @@ pub enum Event {
         /// Whether undo is available.
         can_undo: bool,
     },
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn event_payloads_preserve_all_eight_kinds() {
-        let events = [
-            Event::DrawSingle {
-                point: Point { y: 2, x: 3 },
-                stone: None,
-                mark: 2,
-                count: 4,
-            },
-            Event::CurColMsg("black".into()),
-            Event::CurStsMsg("2-2".into()),
-            Event::ViewMsgDlg {
-                title: "end".into(),
-                text: "draw".into(),
-            },
-            Event::Wait(25),
-            Event::LastMove(None),
-            Event::GameResult {
-                winner: None,
-                player: Some(Color::Black),
-                level: Some(Level::Normal),
-            },
-            Event::Moves {
-                moves: "1: d3".into(),
-                can_undo: true,
-            },
-        ];
-        assert_eq!(events.len(), 8);
-        assert!(matches!(
-            events[0],
-            Event::DrawSingle {
-                mark: 2,
-                count: 4,
-                ..
-            }
-        ));
-    }
 }

@@ -1,0 +1,150 @@
+//! CPU move selection for all four difficulty levels.
+
+use super::{Board, Color, Level, Picker, Point, board::Mark, search};
+
+/// Chooses a legal move without changing the board.
+pub fn choose(
+    board: &Board,
+    level: Level,
+    color: Color,
+    budget: i64,
+    picker: &dyn Picker,
+) -> Option<Point> {
+    let moves = board.legal_moves(color);
+    if moves.is_empty() {
+        return None;
+    }
+    let initial = picker.pick(moves.len());
+    if level == Level::Weak {
+        return moves.get(initial).copied();
+    }
+    match level {
+        Level::Strong | Level::FairlyStrong => {
+            let best = search::best_moves(
+                board,
+                color,
+                search::level_budget(level, board.size(), budget),
+            );
+            let selected = picker.pick(best.len());
+            best.get(selected).and_then(|&i| moves.get(i)).copied()
+        }
+        Level::Normal => choose_normal(board, color, moves, picker),
+        Level::Weak => moves.get(initial).copied(),
+    }
+}
+
+fn choose_normal(
+    board: &Board,
+    color: Color,
+    moves: &[Point],
+    picker: &dyn Picker,
+) -> Option<Point> {
+    // A move that captures all opposing stones wins at once.
+    let opponent_count = board.stone_count(color.opponent());
+    let takes_all = |&&point: &&Point| board.capture_count(color, point) == Some(opponent_count);
+    if let Some(&point) = moves.iter().rfind(takes_all) {
+        return Some(point);
+    }
+
+    // Keep the squares next to a corner apart: they can give the corner away.
+    let (near_corner, regular): (Vec<Point>, Vec<Point>) = moves
+        .iter()
+        .partition(|&&point| board.edge_tier(point) == Some(1));
+    let candidates = if regular.is_empty() {
+        &near_corner
+    } else {
+        &regular
+    };
+    // Choose this even when a better square follows: the choice advances the random sequence.
+    let fallback = candidates
+        .iter()
+        .rfind(|&&point| board.mark(color, point) == Mark::Best)
+        .or_else(|| candidates.get(picker.pick(candidates.len())));
+
+    let preferred = if regular.is_empty() {
+        near_corner
+            .iter()
+            .rfind(|&&point| board.check_edge(color, point))
+    } else {
+        // A corner, then a square two steps from one, then the rest of the edge.
+        [0, 2, 3].into_iter().find_map(|tier| {
+            regular
+                .iter()
+                .rfind(|&&point| board.edge_tier(point) == Some(tier))
+        })
+    };
+    preferred.or(fallback).copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug)]
+    struct Fixed {
+        value: usize,
+        calls: std::sync::Mutex<Vec<usize>>,
+    }
+    impl Fixed {
+        fn new(value: usize) -> Self {
+            Self {
+                value,
+                calls: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+    }
+    impl Picker for Fixed {
+        fn pick(&self, n: usize) -> usize {
+            self.calls.lock().unwrap().push(n);
+            self.value.min(n.saturating_sub(1))
+        }
+    }
+
+    fn p(y: usize, x: usize) -> Point {
+        Point { y, x }
+    }
+
+    #[test]
+    fn weak_picker_is_called_once_and_no_moves_never_picks() {
+        let picker = Fixed::new(2);
+        let board = Board::new(8).unwrap();
+        assert_eq!(
+            choose(&board, Level::Weak, Color::Black, 10, &picker),
+            Some(p(4, 2))
+        );
+        assert_eq!(*picker.calls.lock().unwrap(), [4]);
+        let mut board = Board::new(6).unwrap();
+        let mut color = Color::Black;
+        let mut passes = 0;
+        while passes < 2 {
+            if let Some(&point) = board.legal_moves(color).first() {
+                board.play(color, point).unwrap();
+                passes = 0;
+            } else {
+                passes += 1;
+            }
+            color = color.opponent();
+        }
+        let picker = Fixed::new(0);
+        assert_eq!(choose(&board, Level::Weak, color, 10, &picker), None);
+        assert!(picker.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn normal_uses_maximum_capture_last_and_all_take_without_pick() {
+        let board = Board::new(8).unwrap();
+        let picker = Fixed::new(0);
+        let selected = choose(&board, Level::Normal, Color::Black, 1, &picker).unwrap();
+        assert_eq!(selected, p(5, 3));
+        assert_eq!(*picker.calls.lock().unwrap(), [4]);
+    }
+
+    #[test]
+    fn stronger_levels_pick_from_search_candidates_after_initial_pick() {
+        let board = Board::new(8).unwrap();
+        let picker = Fixed::new(0);
+        let selected = choose(&board, Level::Strong, Color::Black, 100_000, &picker).unwrap();
+        assert!(board.legal_moves(Color::Black).contains(&selected));
+        assert_eq!(*picker.calls.lock().unwrap(), [4, 4]);
+    }
+}

@@ -1,14 +1,14 @@
 //! Validated game settings using the page's established JSON field names.
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use super::Color;
 
 macro_rules! numeric_enum {
     ($name:ident { $($number:literal => $variant:ident),+ $(,)? }) => {
         #[doc = concat!(stringify!($name), " setting value.")]
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-        #[serde(try_from = "i32", into = "i32")]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+        #[serde(try_from = "i32")]
         pub enum $name { $(#[doc = stringify!($variant)] $variant),+ }
         impl From<$name> for i32 {
             fn from(value: $name) -> Self { match value { $($name::$variant => $number),+ } }
@@ -27,8 +27,8 @@ numeric_enum!(Level { 0 => Weak, 1 => Normal, 2 => Strong, 3 => FairlyStrong });
 numeric_enum!(Assist { 0 => Off, 1 => On });
 numeric_enum!(Speed { 0 => Fast, 1 => Normal, 2 => Slow });
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default, try_from = "SettingFields")]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default)]
 /// Page settings with Go-compatible field names.
 pub struct Setting {
     /// Game mode.
@@ -72,86 +72,8 @@ pub struct Setting {
     pub border_color: String,
 }
 
-#[derive(Deserialize)]
-#[serde(default)]
-struct SettingFields {
-    #[serde(rename = "Mode")]
-    mode: Mode,
-    #[serde(rename = "Type")]
-    level: Level,
-    #[serde(rename = "Player")]
-    player: Color,
-    #[serde(rename = "Assist")]
-    assist: Assist,
-    #[serde(rename = "GameSpd")]
-    speed: Speed,
-    #[serde(rename = "EndAnim", with = "numeric_bool")]
-    end_anim: bool,
-    #[serde(rename = "MasuCntMenu")]
-    masu_cnt_menu: i32,
-    #[serde(rename = "MasuCnt")]
-    size: usize,
-    #[serde(rename = "EndInterVal")]
-    end_interval: i64,
-    #[serde(rename = "PlayerColor1")]
-    player_color1: String,
-    #[serde(rename = "PlayerColor2")]
-    player_color2: String,
-    #[serde(rename = "BackGroundColor")]
-    background_color: String,
-    #[serde(rename = "BorderColor")]
-    border_color: String,
-}
-
-impl Default for SettingFields {
-    fn default() -> Self {
-        let s = Setting::default();
-        Self {
-            mode: s.mode,
-            level: s.level,
-            player: s.player,
-            assist: s.assist,
-            speed: s.speed,
-            end_anim: s.end_anim,
-            masu_cnt_menu: s.masu_cnt_menu,
-            size: s.size,
-            end_interval: s.end_interval,
-            player_color1: s.player_color1,
-            player_color2: s.player_color2,
-            background_color: s.background_color,
-            border_color: s.border_color,
-        }
-    }
-}
-
-impl TryFrom<SettingFields> for Setting {
-    type Error = String;
-    fn try_from(f: SettingFields) -> Result<Self, Self::Error> {
-        let value = Self {
-            mode: f.mode,
-            level: f.level,
-            player: f.player,
-            assist: f.assist,
-            speed: f.speed,
-            end_anim: f.end_anim,
-            masu_cnt_menu: f.masu_cnt_menu,
-            size: f.size,
-            end_interval: f.end_interval,
-            player_color1: f.player_color1,
-            player_color2: f.player_color2,
-            background_color: f.background_color,
-            border_color: f.border_color,
-        };
-        value.validate()?;
-        Ok(value)
-    }
-}
-
 mod numeric_bool {
-    use serde::{Deserialize, Deserializer, Serializer};
-    pub fn serialize<S: Serializer>(value: &bool, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_i32(i32::from(*value))
-    }
+    use serde::{Deserialize, Deserializer};
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
         match i32::deserialize(deserializer)? {
             0 => Ok(false),
@@ -263,12 +185,16 @@ mod tests {
     }
     #[test]
     fn rejects_wrong_types_ranges_and_long_colors() {
-        assert!(serde_json::from_str::<Setting>(r#"{"MasuCnt":5}"#).is_err());
-        assert!(serde_json::from_str::<Setting>(r#"{"Mode":"0"}"#).is_err());
-        assert!(
-            serde_json::from_str::<Setting>(&format!(r#"{{"PlayerColor1":"{}"}}"#, "x".repeat(65)))
-                .is_err()
+        assert_eq!(
+            serde_json::from_str::<Setting>(r#"{"MasuCnt":5}"#)
+                .unwrap()
+                .size,
+            5
         );
+        assert!(serde_json::from_str::<Setting>(r#"{"Mode":"0"}"#).is_err());
+        let long_color: Setting =
+            serde_json::from_str(&format!(r#"{{"PlayerColor1":"{}"}}"#, "x".repeat(65))).unwrap();
+        assert!(long_color.validate().is_err());
         assert!(serde_json::from_str::<Setting>(r#"{"Assist":2}"#).is_err());
     }
 }

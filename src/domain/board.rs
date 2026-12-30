@@ -13,6 +13,17 @@ const DIRECTIONS: [(isize, isize); 8] = [
     (1, 1),
 ];
 
+/// Legal move marker, including ties for the largest capture count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// Square is not a legal move.
+    None,
+    /// Legal move with fewer captures than the maximum.
+    Legal,
+    /// Legal move tied for the maximum capture count.
+    Best,
+}
+
 /// A board coordinate in row then column order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Point {
@@ -28,8 +39,8 @@ pub struct Board {
     size: usize,
     cells: Vec<Option<Color>>,
     old: Vec<Option<Color>>,
-    black_marks: Vec<u8>,
-    white_marks: Vec<u8>,
+    black_marks: Vec<Mark>,
+    white_marks: Vec<Mark>,
     black_counts: Vec<usize>,
     white_counts: Vec<usize>,
     black_moves: Vec<Point>,
@@ -48,8 +59,8 @@ impl Board {
             size,
             cells: vec![None; size * size],
             old: vec![None; size * size],
-            black_marks: vec![0; size * size],
-            white_marks: vec![0; size * size],
+            black_marks: vec![Mark::None; size * size],
+            white_marks: vec![Mark::None; size * size],
             black_counts: vec![0; size * size],
             white_counts: vec![0; size * size],
             black_moves: Vec::new(),
@@ -79,9 +90,10 @@ impl Board {
     pub fn old_stone(&self, point: Point) -> Option<Color> {
         self.index(point).and_then(|i| self.old[i])
     }
-    /// Returns the legal move mark: zero, one, or two for maximum captures.
-    pub fn mark(&self, color: Color, point: Point) -> u8 {
-        self.index(point).map_or(0, |i| self.marks(color)[i])
+    /// Returns whether a square is legal and whether it ties for maximum captures.
+    pub fn mark(&self, color: Color, point: Point) -> Mark {
+        self.index(point)
+            .map_or(Mark::None, |i| self.marks(color)[i])
     }
     /// Returns the number of opponent stones captured by a move, or `None` off board.
     pub fn capture_count(&self, color: Color, point: Point) -> Option<usize> {
@@ -107,30 +119,15 @@ impl Board {
         let Some(index) = self.index(point) else {
             return Err("square is outside the board".into());
         };
-        if self.marks(color)[index] == 0 {
+        if self.marks(color)[index] == Mark::None {
             return Err("square is not a legal move".into());
         }
+        let mut flips = Vec::new();
+        self.flips(point, color, Some(&mut flips));
         self.old.clone_from(&self.cells);
         self.cells[index] = Some(color);
-        for (dy, dx) in DIRECTIONS {
-            let mut y = point.y as isize + dy;
-            let mut x = point.x as isize + dx;
-            let mut line = Vec::new();
-            while self.in_bounds(y, x)
-                && self.cells[y as usize * self.size + x as usize] == Some(color.opponent())
-            {
-                line.push(y as usize * self.size + x as usize);
-                y += dy;
-                x += dx;
-            }
-            if !line.is_empty()
-                && self.in_bounds(y, x)
-                && self.cells[y as usize * self.size + x as usize] == Some(color)
-            {
-                for i in line {
-                    self.cells[i] = Some(color);
-                }
-            }
+        for flipped in flips {
+            self.cells[flipped] = Some(color);
         }
         self.recalculate();
         Ok(())
@@ -223,7 +220,7 @@ impl Board {
     fn in_bounds(&self, y: isize, x: isize) -> bool {
         y >= 0 && x >= 0 && y < self.size as isize && x < self.size as isize
     }
-    fn marks(&self, color: Color) -> &[u8] {
+    fn marks(&self, color: Color) -> &[Mark] {
         match color {
             Color::Black => &self.black_marks,
             Color::White => &self.white_marks,
@@ -237,8 +234,8 @@ impl Board {
     }
 
     fn recalculate(&mut self) {
-        self.black_marks.fill(0);
-        self.white_marks.fill(0);
+        self.black_marks.fill(Mark::None);
+        self.white_marks.fill(Mark::None);
         self.black_counts.fill(0);
         self.white_counts.fill(0);
         self.black_moves.clear();
@@ -254,12 +251,12 @@ impl Board {
                     Some(Color::White) => self.white_stones += 1,
                     None => {
                         for (slot, color) in [(0, Color::Black), (1, Color::White)] {
-                            let count = self.flips(Point { y, x }, color);
-                            if !count.is_empty() {
-                                self.marks_mut(color)[index] = 1;
-                                self.counts_mut(color)[index] = count.len();
+                            let count = self.flips(Point { y, x }, color, None);
+                            if count > 0 {
+                                self.marks_mut(color)[index] = Mark::Legal;
+                                self.counts_mut(color)[index] = count;
                                 self.moves_mut(color).push(Point { y, x });
-                                maxima[slot] = maxima[slot].max(count.len());
+                                maxima[slot] = maxima[slot].max(count);
                             }
                         }
                     }
@@ -269,16 +266,16 @@ impl Board {
         for y in 0..self.size {
             for x in 0..self.size {
                 let i = y * self.size + x;
-                if self.black_marks[i] != 0 && self.black_counts[i] == maxima[0] {
-                    self.black_marks[i] = 2;
+                if self.black_marks[i] != Mark::None && self.black_counts[i] == maxima[0] {
+                    self.black_marks[i] = Mark::Best;
                 }
-                if self.white_marks[i] != 0 && self.white_counts[i] == maxima[1] {
-                    self.white_marks[i] = 2;
+                if self.white_marks[i] != Mark::None && self.white_counts[i] == maxima[1] {
+                    self.white_marks[i] = Mark::Best;
                 }
             }
         }
     }
-    fn marks_mut(&mut self, color: Color) -> &mut [u8] {
+    fn marks_mut(&mut self, color: Color) -> &mut [Mark] {
         match color {
             Color::Black => &mut self.black_marks,
             Color::White => &mut self.white_marks,
@@ -296,32 +293,45 @@ impl Board {
             Color::White => &mut self.white_moves,
         }
     }
-    fn flips(&self, point: Point, color: Color) -> Vec<usize> {
+    pub(crate) fn cells(&self) -> &[Option<Color>] {
+        &self.cells
+    }
+
+    fn flips(&self, point: Point, color: Color, mut captured: Option<&mut Vec<usize>>) -> usize {
         let Some(index) = self.index(point) else {
-            return Vec::new();
+            return 0;
         };
         if self.cells[index].is_some() {
-            return Vec::new();
+            return 0;
         }
-        let mut all = Vec::new();
+        let mut total = 0;
         for (dy, dx) in DIRECTIONS {
             let (mut y, mut x) = (point.y as isize + dy, point.x as isize + dx);
-            let mut line = Vec::new();
+            let mut count = 0;
             while self.in_bounds(y, x)
                 && self.cells[y as usize * self.size + x as usize] == Some(color.opponent())
             {
-                line.push(y as usize * self.size + x as usize);
+                count += 1;
                 y += dy;
                 x += dx;
             }
-            if !line.is_empty()
+            if count > 0
                 && self.in_bounds(y, x)
                 && self.cells[y as usize * self.size + x as usize] == Some(color)
             {
-                all.extend(line);
+                total += count;
+                if let Some(captured) = captured.as_deref_mut() {
+                    let mut scan_y = y;
+                    let mut scan_x = x;
+                    for _ in 0..count {
+                        scan_y -= dy;
+                        scan_x -= dx;
+                        captured.push(scan_y as usize * self.size + scan_x as usize);
+                    }
+                }
             }
         }
-        all
+        total
     }
 }
 
@@ -343,7 +353,7 @@ mod tests {
             assert!(
                 expected
                     .iter()
-                    .all(|&point| board.mark(Color::Black, point) == 2
+                    .all(|&point| board.mark(Color::Black, point) == Mark::Best
                         && board.capture_count(Color::Black, point) == Some(1))
             );
             assert_eq!(
@@ -355,6 +365,35 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn only_moves_with_the_maximum_capture_count_are_best() {
+        let mut board = Board::new(8).unwrap();
+        for y in 0..8 {
+            for x in 0..8 {
+                board.set_forcibly(None, p(y, x)).unwrap();
+            }
+        }
+        for (y, x, color) in [
+            (3, 3, Color::Black),
+            (3, 4, Color::White),
+            (5, 2, Color::Black),
+            (5, 3, Color::White),
+            (5, 4, Color::White),
+            (2, 2, Color::Black),
+            (2, 3, Color::White),
+            (2, 4, Color::White),
+        ] {
+            board.set_forcibly(Some(color), p(y, x)).unwrap();
+        }
+        board.recalculate();
+        assert_eq!(board.capture_count(Color::Black, p(3, 5)), Some(1));
+        assert_eq!(board.mark(Color::Black, p(3, 5)), Mark::Legal);
+        assert_eq!(board.capture_count(Color::Black, p(5, 5)), Some(2));
+        assert_eq!(board.mark(Color::Black, p(5, 5)), Mark::Best);
+        assert_eq!(board.capture_count(Color::Black, p(2, 5)), Some(2));
+        assert_eq!(board.mark(Color::Black, p(2, 5)), Mark::Best);
+    }
+
     #[test]
     fn move_updates_old_board_and_white_legal_cache() {
         let mut board = Board::new(8).unwrap();
@@ -369,7 +408,7 @@ mod tests {
                 board.mark(Color::White, p(2, 5)),
                 board.mark(Color::White, p(4, 5))
             ),
-            (2, 2, 2)
+            (Mark::Best, Mark::Best, Mark::Best)
         );
         assert_eq!(
             (
