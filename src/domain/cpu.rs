@@ -3,7 +3,7 @@
 use super::{Board, Color, Level, Picker, Point, board::Mark, search};
 
 /// Chooses a legal move without changing the board.
-pub fn choose(
+pub(crate) fn choose(
     board: &Board,
     level: Level,
     color: Color,

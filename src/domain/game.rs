@@ -190,10 +190,10 @@ impl Game {
     }
 
     fn play_legal(&mut self, point: Point) {
+        self.place(self.turn, point);
         if self.setting.assist == Assist::On {
             self.draw_all(false);
         }
-        self.place(self.turn, point);
         self.show_move(point);
         let other = self.turn.opponent();
         let mut cpu_moves = false;

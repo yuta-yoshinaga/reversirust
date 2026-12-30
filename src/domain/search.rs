@@ -3,7 +3,7 @@
 use super::{Board, Color, Point};
 
 /// Work budget for a strong CPU reply.
-pub const SEARCH_BUDGET: i64 = 300_000;
+pub(crate) const SEARCH_BUDGET: i64 = 300_000;
 const FAIR_BUDGET_PER_SQUARE: i64 = 100;
 const INFINITY: i32 = 1 << 30;
 const STONE_VALUE: i32 = 100_000;
@@ -25,12 +25,12 @@ struct Search {
 }
 
 /// Returns the per-move CPU budget, shrinking subsequent moves in a reply.
-pub fn cpu_budget(move_number: usize) -> i64 {
+pub(crate) fn cpu_budget(move_number: usize) -> i64 {
     SEARCH_BUDGET >> move_number.min(62)
 }
 
 /// Returns the search budget assigned to a CPU level.
-pub fn level_budget(level: super::Level, size: usize, budget: i64) -> i64 {
+pub(crate) fn level_budget(level: super::Level, size: usize, budget: i64) -> i64 {
     if level == super::Level::FairlyStrong {
         budget.min(FAIR_BUDGET_PER_SQUARE * size as i64 * size as i64)
     } else {
@@ -39,7 +39,7 @@ pub fn level_budget(level: super::Level, size: usize, budget: i64) -> i64 {
 }
 
 /// Returns the candidate indexes with the best completed iterative search.
-pub fn best_moves(board: &Board, color: Color, budget: i64) -> Vec<usize> {
+pub(crate) fn best_moves(board: &Board, color: Color, budget: i64) -> Vec<usize> {
     let mut search = Search::new(board, budget);
     let moves: Vec<usize> = board
         .legal_moves(color)
