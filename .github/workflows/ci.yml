@@ -32,6 +32,18 @@ jobs:
       - run: rustup toolchain install
       - run: .claude/receipt-check.sh
 
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install && rustup component add llvm-tools
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        with:
+          tool: cargo-llvm-cov@0.9.4
+      - run: scripts/coverage.sh
+
   docker-image:
     name: Docker Image
     runs-on: ubuntu-latest

@@ -12,8 +12,10 @@ Install Rust 1.101.0 with the `rustfmt` and `clippy` components from `rust-toolc
 
 - `cargo run --release` starts the server from the repository root. Set `PORT` to choose a port; the default is 80.
 - `cargo test` runs Rust tests.
+- `scripts/coverage.sh` checks that line coverage is at least 80%. It needs `cargo-llvm-cov` and the `llvm-tools` component of rustup.
 - `cargo build --release --locked` builds the server used by the browser tests.
 - `.claude/receipt-check.sh` runs formatting, clippy, and Rust tests.
+- `scripts/api-docs.sh` builds the API documentation in `_site/`.
 - `scripts/shared-page.sh check` checks the shared page copy.
 - `scripts/smoke-image.sh reversirust` checks a built Docker image.
 
@@ -33,6 +35,10 @@ The authoritative page and server contract is [reversigo's `docs/page-server-con
 
 The files in `.claude/hooks/shared-hooks.manifest` are exact copies from go_trumpcards, at the commit in `scripts/shared-hooks.conf`. CI fails when a copy differs. Change them in go_trumpcards, then run `scripts/shared-hooks.sh sync <SHA>` here with a commit of its `develop`. Run `scripts/hooks-test.sh` after changing `.claude/` or `.agents/`.
 
+## Skills, agents, and rules
+
+Use `.claude/skills/land-pr` to check required PR gates and `.claude/skills/mutation-proof` to verify that a focused Rust test catches a mutation. The `vacuous-test-hunter` agent reviews Rust tests for assertions that miss claimed behavior. Repository contracts and Rust development rules are in `.agents/rules/` and `.claude/rules/rust.md`.
+
 ## Testing
 
 Run the relevant Rust tests with `cargo test`, and use `scripts/shared-page.sh check` after page-related changes. The CI also builds and smoke tests the Docker image and runs the shared page browser tests against this server.
@@ -41,9 +47,13 @@ Run the relevant Rust tests with `cargo test`, and use `scripts/shared-page.sh c
 
 `develop` is the default branch and the target for pull requests. A push to `master` deploys production and creates a GitHub Release. Pushes, pull requests, and merges require an explicit instruction in the current session.
 
-Render deploys `master` using the root Dockerfile. The service is `reversirust`, its health check is `/`, and its Build Filter is `Dockerfile, .dockerignore, Cargo.toml, Cargo.lock, src/**, public/**`. When adding a file used by the image, add it to this list and to Render's Build Filter.
+The Verify Deploy workflow checks production after pushes to `master` and daily. The Vulnerability Check workflow runs Cargo Audit on pull requests to `develop` or `master`, weekly, and when started manually.
+
+Render deploys `master` using the root Dockerfile. The service is `reversirust`, its health check is `/`, and its Build Filter is `Dockerfile, .dockerignore, Cargo.toml, Cargo.lock, src/**, public/**`. When adding a file used by the image, add it to this list and to Render's Build Filter. When changing Render's Build Filter, update `scripts/verify-deploy.sh` to keep its site file list in sync.
 
 `/version` returns the commit that is running.
+
+`.github/workflows/api-docs.yml` builds the documentation from the `///` and `//!` comments with rustdoc, and publishes it at https://yuta-yoshinaga.github.io/reversirust/ on every push to `develop`. A public item without a description or a broken link fails the build.
 
 ## Commit message format
 

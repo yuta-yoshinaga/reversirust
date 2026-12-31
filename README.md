@@ -1,6 +1,14 @@
 # ReversiRust
 
+[![CI](https://github.com/yuta-yoshinaga/reversirust/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/yuta-yoshinaga/reversirust/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/yuta-yoshinaga/reversirust)](https://github.com/yuta-yoshinaga/reversirust/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 ブラウザで遊べるリバーシです。ルールの判定と CPU の思考は、Rust で書いたサーバーが行います。
+
+**[遊んでみる](https://reversirust.onrender.com/)**（しばらくアクセスがないとサーバーが止まるため、最初の表示に時間がかかることがあります。サーバーが止まっても、同じブラウザなら続きから遊べます）
+
+<img src="docs/images/board.png" alt="対局中の画面" width="480">
 
 ## できること
 
@@ -59,6 +67,8 @@ docker run --rm -p 8080:8080 reversirust
 
 画面の `public/` は reversigo v1.9.3 の複製です。違いは `index.html` の起動行と `og:image` のホストの 2 か所です。`scripts/shared-page.sh check` で確かめられます。画面を直すときは reversigo 側を直してください。画面とサーバーのやり取りは[画面とサーバーの契約](https://github.com/yuta-yoshinaga/reversigo/blob/develop/docs/page-server-contract.md)を参照してください。
 
+コードの説明は [API ドキュメント](https://yuta-yoshinaga.github.io/reversirust/) で読めます。`develop` にマージするたびに更新されます。
+
 ### Go 版との一致
 
 `tests/golden/cpu_games.jsonl` には、Go 版の乱数を固定して記録した 102 局、8,092 手順を収録しています。`tests/golden.rs` が応答と Cookie を照合します。記録の作り直しには Go が必要です。
@@ -73,14 +83,14 @@ tests/golden/generate.sh <reversigo の場所> v1.9.3
 - 古い形式 1 の Cookie は読み込みません
 - `/version` は環境変数 `RENDER_GIT_COMMIT` の値を返します
 - 同時に進める対局の処理を CPU の数までに抑えます
-- 本文の受信は 30 秒で打ち切りますが、ヘッダーの受信と応答の送信には時間制限がありません。インターネットに公開するときは、制限のあるプロキシの後ろに置いてください
+- 接続の時間制限が一部異なります。要求のヘッダーがそろうまで待つ時間は、応答後に次の要求を待つ間も含めて 1 回 180 秒までです（Go 版はヘッダーが 10 秒、次の要求待ちが 180 秒）。送信は 60 秒進まなければ切ります（Go 版は応答全体で 60 秒）。本文の受信は 30 秒までです（Go 版はヘッダーと本文を合わせて 30 秒）
 - `para` の検査が一部異なります。項目名の大文字と小文字を区別し、値が `null` の項目は受け付けません。画面はこのような値を送りません
 
 ## ほかの言語の版
 
 同じリバーシを、ほかの言語でも作っています。
 
-[Go](https://github.com/yuta-yoshinaga/reversigo) ／ [Ruby](https://github.com/yuta-yoshinaga/reversiruby) ／ [PHP](https://github.com/yuta-yoshinaga/reversiphp) ／ [Python](https://github.com/yuta-yoshinaga/ReversiPython) ／ [Java](https://github.com/yuta-yoshinaga/reversijava) ／ [Java（Spring Boot）](https://github.com/yuta-yoshinaga/reversispring) ／ [Node.js](https://github.com/yuta-yoshinaga/reversinodejs) ／ [ASP.NET Core](https://github.com/yuta-yoshinaga/ReversiAspDotNetCore)
+[Go](https://github.com/yuta-yoshinaga/reversigo) ／ [Zig](https://github.com/yuta-yoshinaga/reversizig) ／ [Ruby](https://github.com/yuta-yoshinaga/reversiruby) ／ [PHP](https://github.com/yuta-yoshinaga/reversiphp) ／ [Python](https://github.com/yuta-yoshinaga/ReversiPython) ／ [Java](https://github.com/yuta-yoshinaga/reversijava) ／ [Java（Spring Boot）](https://github.com/yuta-yoshinaga/reversispring) ／ [Node.js](https://github.com/yuta-yoshinaga/reversinodejs) ／ [ASP.NET Core](https://github.com/yuta-yoshinaga/ReversiAspDotNetCore)
 
 黒、白、青、赤の 4 色で遊ぶ版もあります。
 
@@ -95,6 +105,7 @@ tests/golden/generate.sh <reversigo の場所> v1.9.3
 | `./.claude/receipt-check.sh` | 整形、clippy、全試験 |
 | `cargo test` | テスト |
 | `cargo build --release` | リリースビルド |
+| `scripts/api-docs.sh` | API ドキュメントを `_site/` に作成 |
 | `scripts/shared-page.sh check` | 共通画面の複製を確認 |
 | `scripts/smoke-image.sh reversirust` | Docker イメージを確認 |
 
