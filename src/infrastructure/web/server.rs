@@ -26,6 +26,8 @@ pub struct Limits {
 
 /// Serves an application until `stop` completes, then gracefully drains open
 /// requests for at most the configured shutdown duration.
+///
+/// Requests that are still open after that keep running until the runtime stops.
 pub async fn serve(
     mut listener: TcpListener,
     app: Router,
