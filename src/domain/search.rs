@@ -493,4 +493,58 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn exact_endgame_search_returns_only_moves_with_maximum_final_stone_difference() {
+        let mut board = Board::new(6).unwrap();
+        let mut turn = Color::Black;
+        while board.cells().iter().filter(|cell| cell.is_none()).count() > 5 {
+            if let Some(&point) = board.legal_moves(turn).first() {
+                board.play(turn, point).unwrap();
+            }
+            turn = turn.opponent();
+        }
+        if board.legal_moves(turn).is_empty() {
+            turn = turn.opponent();
+        }
+        let moves = board.legal_moves(turn).to_vec();
+        assert!(!moves.is_empty());
+
+        fn final_difference(board: &Board, turn: Color) -> i32 {
+            let legal = board.legal_moves(turn);
+            if legal.is_empty() {
+                if board.legal_moves(turn.opponent()).is_empty() {
+                    return board.stone_count(turn) as i32
+                        - board.stone_count(turn.opponent()) as i32;
+                }
+                return -final_difference(board, turn.opponent());
+            }
+            legal
+                .iter()
+                .map(|&point| {
+                    let mut next = board.clone();
+                    next.play(turn, point).unwrap();
+                    -final_difference(&next, turn.opponent())
+                })
+                .max()
+                .unwrap()
+        }
+
+        let values: Vec<_> = moves
+            .iter()
+            .map(|&point| {
+                let mut next = board.clone();
+                next.play(turn, point).unwrap();
+                -final_difference(&next, turn.opponent())
+            })
+            .collect();
+        let best = *values.iter().max().unwrap();
+        assert!(values.iter().any(|&value| value < best));
+        let expected: Vec<_> = values
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &v)| (v == best).then_some(i))
+            .collect();
+        assert_eq!(best_moves(&board, turn, SEARCH_BUDGET), expected);
+    }
 }
