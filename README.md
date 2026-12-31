@@ -59,6 +59,8 @@ docker run --rm -p 8080:8080 reversirust
 
 画面の `public/` は reversigo v1.9.3 の複製です。違いは `index.html` の起動行と `og:image` のホストの 2 か所です。`scripts/shared-page.sh check` で確かめられます。画面を直すときは reversigo 側を直してください。画面とサーバーのやり取りは[画面とサーバーの契約](https://github.com/yuta-yoshinaga/reversigo/blob/develop/docs/page-server-contract.md)を参照してください。
 
+コードの説明は [API ドキュメント](https://yuta-yoshinaga.github.io/reversirust/) で読めます。`develop` にマージするたびに更新されます。
+
 ### Go 版との一致
 
 `tests/golden/cpu_games.jsonl` には、Go 版の乱数を固定して記録した 102 局、8,092 手順を収録しています。`tests/golden.rs` が応答と Cookie を照合します。記録の作り直しには Go が必要です。
@@ -95,6 +97,7 @@ tests/golden/generate.sh <reversigo の場所> v1.9.3
 | `./.claude/receipt-check.sh` | 整形、clippy、全試験 |
 | `cargo test` | テスト |
 | `cargo build --release` | リリースビルド |
+| `scripts/api-docs.sh` | API ドキュメントを `_site/` に作成 |
 | `scripts/shared-page.sh check` | 共通画面の複製を確認 |
 | `scripts/smoke-image.sh reversirust` | Docker イメージを確認 |
 

@@ -14,6 +14,7 @@ Install Rust 1.101.0 with the `rustfmt` and `clippy` components from `rust-toolc
 - `cargo test` runs Rust tests.
 - `cargo build --release --locked` builds the server used by the browser tests.
 - `.claude/receipt-check.sh` runs formatting, clippy, and Rust tests.
+- `scripts/api-docs.sh` builds the API documentation in `_site/`.
 - `scripts/shared-page.sh check` checks the shared page copy.
 - `scripts/smoke-image.sh reversirust` checks a built Docker image.
 
@@ -44,6 +45,8 @@ Run the relevant Rust tests with `cargo test`, and use `scripts/shared-page.sh c
 Render deploys `master` using the root Dockerfile. The service is `reversirust`, its health check is `/`, and its Build Filter is `Dockerfile, .dockerignore, Cargo.toml, Cargo.lock, src/**, public/**`. When adding a file used by the image, add it to this list and to Render's Build Filter.
 
 `/version` returns the commit that is running.
+
+`.github/workflows/api-docs.yml` builds the documentation from the `///` and `//!` comments with rustdoc, and publishes it at https://yuta-yoshinaga.github.io/reversirust/ on every push to `develop`. A public item without a description or a broken link fails the build.
 
 ## Commit message format
 
