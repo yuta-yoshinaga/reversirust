@@ -120,14 +120,14 @@ async fn sending_slowly_does_not_extend_the_request_limit() {
 #[tokio::test]
 async fn keeps_a_connection_for_the_next_request() {
     let (address, _stop, _server) = start(Limits {
-        request: SHORT * 2,
+        request: SHORT * 3,
         ..limits()
     })
     .await;
     let mut stream = send(address, &request("/")).await;
     reply(&mut stream, "ok").await;
     // Together the pauses are longer than the limit, which starts again after each reply.
-    for _ in 0..3 {
+    for _ in 0..4 {
         sleep(SHORT).await;
         stream.write_all(request("/").as_bytes()).await.unwrap();
         reply(&mut stream, "ok").await;
