@@ -175,4 +175,55 @@ mod tests {
         assert!(board.legal_moves(Color::Black).contains(&selected));
         assert_eq!(*picker.calls.lock().unwrap(), [4, 4]);
     }
+
+    /// A board with these stones and a lone black one on (5, 3). Placing that one
+    /// as a move refreshes the legal moves, which `set_forcibly` does not.
+    fn position(black: &[Point], white: &[Point]) -> Board {
+        let mut board = Board::new(8).unwrap();
+        for y in 0..8 {
+            for x in 0..8 {
+                board.set_forcibly(None, p(y, x)).unwrap();
+            }
+        }
+        for (color, points) in [(Color::Black, black), (Color::White, white)] {
+            for &point in points {
+                board.set_forcibly(Some(color), point).unwrap();
+            }
+        }
+        board.play(Color::Black, p(5, 3)).unwrap();
+        board
+    }
+
+    fn assert_normal(board: &Board, legal: &[Point], expected: Point) {
+        assert_eq!(board.legal_moves(Color::Black), legal);
+        let picker = Fixed::new(0);
+        assert_eq!(
+            choose(board, Level::Normal, Color::Black, 1, &picker),
+            Some(expected)
+        );
+    }
+
+    #[test]
+    fn normal_takes_a_corner_rather_than_more_stones() {
+        let board = position(&[p(0, 2), p(2, 6)], &[p(0, 1), p(2, 4), p(2, 5)]);
+        assert_normal(&board, &[p(0, 0), p(2, 3)], p(0, 0));
+    }
+
+    #[test]
+    fn normal_takes_an_edge_rather_than_more_stones() {
+        let board = position(&[p(0, 5), p(2, 6)], &[p(0, 4), p(2, 4), p(2, 5)]);
+        assert_normal(&board, &[p(0, 3), p(2, 3)], p(0, 3));
+    }
+
+    #[test]
+    fn normal_leaves_the_square_next_to_a_corner_for_an_inner_one() {
+        let board = position(&[p(0, 4), p(2, 6)], &[p(0, 2), p(0, 3), p(2, 5)]);
+        assert_normal(&board, &[p(0, 1), p(2, 4)], p(2, 4));
+    }
+
+    #[test]
+    fn normal_plays_next_to_a_corner_when_nothing_else_is_legal() {
+        let board = position(&[p(0, 3)], &[p(0, 2), p(7, 7)]);
+        assert_normal(&board, &[p(0, 1)], p(0, 1));
+    }
 }

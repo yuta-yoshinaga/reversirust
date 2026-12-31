@@ -510,6 +510,7 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::{Level, Speed};
 
     struct First;
 
@@ -582,5 +583,288 @@ mod tests {
         );
         assert_eq!(restored.turn, Color::White);
         assert!(restored.events.is_empty());
+    }
+
+    fn fill_result_board(game: &mut Game, black: usize, white: usize) {
+        for y in 0..8 {
+            for x in 0..8 {
+                let stone = match y * 8 + x {
+                    index if index < black - 1 => Some(Color::Black),
+                    index if index < black - 1 + white => Some(Color::White),
+                    _ => None,
+                };
+                game.board.set_forcibly(stone, Point { y, x }).unwrap();
+            }
+        }
+        // The last black stone is a move: it counts the stones again.
+        game.board.play(Color::Black, Point { y: 5, x: 3 }).unwrap();
+        assert_eq!(game.board.stone_count(Color::Black), black);
+        assert_eq!(game.board.stone_count(Color::White), white);
+    }
+
+    #[test]
+    fn result_text_and_record_fields_match_go_for_cpu_and_two_player_outcomes() {
+        for (mode, black, white, player, winner, text, record) in [
+            (
+                Mode::TwoPlayers,
+                3,
+                1,
+                Color::Black,
+                Some(Color::Black),
+                "プレイヤー1の勝ちです。",
+                false,
+            ),
+            (
+                Mode::TwoPlayers,
+                1,
+                3,
+                Color::Black,
+                Some(Color::White),
+                "プレイヤー2の勝ちです。",
+                false,
+            ),
+            (
+                Mode::TwoPlayers,
+                2,
+                2,
+                Color::Black,
+                None,
+                "引き分けです。",
+                false,
+            ),
+            (
+                Mode::Cpu,
+                3,
+                1,
+                Color::Black,
+                Some(Color::Black),
+                "あなたの勝ちです。",
+                true,
+            ),
+            (
+                Mode::Cpu,
+                1,
+                3,
+                Color::Black,
+                Some(Color::White),
+                "あなたの負けです。",
+                true,
+            ),
+            (
+                Mode::Cpu,
+                1,
+                3,
+                Color::White,
+                Some(Color::White),
+                "あなたの勝ちです。",
+                true,
+            ),
+            (Mode::Cpu, 2, 2, Color::Black, None, "引き分けです。", true),
+        ] {
+            let setting = Setting {
+                mode,
+                end_anim: false,
+                ..Setting::default()
+            };
+            let mut game = Game::empty(setting, Arc::new(First)).unwrap();
+            game.turn = player;
+            fill_result_board(&mut game, black, white);
+            game.end();
+            let events = game.take_events();
+            assert!(events.contains(&Event::GameResult {
+                winner,
+                player: record.then_some(player),
+                level: record.then_some(Level::Normal),
+            }));
+            let expected = format!("プレイヤー1 = {black} プレイヤー2 = {white}\n{text}");
+            assert!(events.contains(&Event::ViewMsgDlg {
+                title: "ゲーム終了".into(),
+                text: expected
+            }));
+        }
+    }
+
+    #[test]
+    fn undo_result_excludes_the_cpu_game_from_records() {
+        let mut game = Game::empty(
+            Setting {
+                end_anim: false,
+                ..Setting::default()
+            },
+            Arc::new(First),
+        )
+        .unwrap();
+        game.undone = true;
+        fill_result_board(&mut game, 3, 1);
+        game.end();
+        let events = game.take_events();
+        assert!(events.contains(&Event::GameResult {
+            winner: Some(Color::Black),
+            player: None,
+            level: None
+        }));
+        assert!(events.contains(&Event::ViewMsgDlg { title: "ゲーム終了".into(), text: "プレイヤー1 = 3 プレイヤー2 = 1\nあなたの勝ちです。\n待ったを使ったので、戦績には数えません。".into() }));
+    }
+
+    #[test]
+    fn pass_messages_use_the_mode_and_pass_keeps_the_current_turn() {
+        for (mode, passed, expected) in [
+            (Mode::Cpu, Color::Black, "あなたはパスです。"),
+            (Mode::Cpu, Color::White, "CPUはパスです。"),
+            (Mode::TwoPlayers, Color::White, "プレイヤー2はパスです。"),
+        ] {
+            let mut game = Game::empty(
+                Setting {
+                    mode,
+                    ..Setting::default()
+                },
+                Arc::new(First),
+            )
+            .unwrap();
+            game.show_pass(passed);
+            assert_eq!(
+                game.take_events(),
+                [Event::ViewMsgDlg {
+                    title: String::new(),
+                    text: expected.into()
+                }]
+            );
+            assert_eq!(game.turn, Color::Black);
+        }
+    }
+
+    #[test]
+    fn undo_against_the_cpu_takes_back_the_move_and_the_answer() {
+        let mut game = Game::new(Arc::new(First));
+        game.play(2, 4);
+        assert!(game.moves().len() >= 2);
+        game.take_events();
+        game.undo();
+        assert_eq!(game.turn, Color::Black);
+        assert!(game.moves().is_empty());
+        assert!(game.undone());
+
+        let mut fresh = Game::new(Arc::new(First));
+        fresh.undo();
+        assert!(fresh.moves().is_empty());
+        assert!(!fresh.undone());
+    }
+
+    #[test]
+    fn undo_does_not_change_an_ended_game() {
+        let mut game = Game::empty(
+            Setting {
+                end_anim: false,
+                ..Setting::default()
+            },
+            Arc::new(First),
+        )
+        .unwrap();
+        fill_result_board(&mut game, 3, 1);
+        game.end();
+        game.take_events();
+        game.undo();
+        assert!(game.ended());
+        assert!(game.moves().is_empty());
+        assert!(game.take_events().contains(&Event::GameResult {
+            winner: Some(Color::Black),
+            player: Some(Color::Black),
+            level: Some(Level::Normal)
+        }));
+    }
+
+    #[test]
+    fn replay_restores_cpu_position_and_rejects_wrong_turn_outside_and_finished_games() {
+        let setting = Setting {
+            level: Level::Weak,
+            end_anim: false,
+            ..Setting::default()
+        };
+        let mut original = Game::new(Arc::new(First));
+        original.start(setting.clone()).unwrap();
+        original.play(2, 4);
+        let points: Vec<_> = original.moves().iter().map(|m| m.point).collect();
+        let restored = Game::replay(setting.clone(), &points, false, Arc::new(First)).unwrap();
+        assert_eq!(restored.board.cells(), original.board.cells());
+        assert_eq!(restored.turn, original.turn);
+        assert_eq!(restored.moves(), original.moves());
+        assert!(
+            Game::replay(
+                setting.clone(),
+                &[Point { y: 2, x: 4 }],
+                false,
+                Arc::new(First)
+            )
+            .is_err()
+        );
+        assert!(
+            Game::replay(
+                setting.clone(),
+                &[Point { y: 9, x: 9 }],
+                false,
+                Arc::new(First)
+            )
+            .is_err()
+        );
+
+        let mut finished = Game::empty(
+            Setting {
+                mode: Mode::TwoPlayers,
+                size: 6,
+                ..setting
+            },
+            Arc::new(First),
+        )
+        .unwrap();
+        while !finished.ended() {
+            let point = finished.board.legal_moves(finished.turn)[0];
+            finished.play(point.y as i64, point.x as i64);
+        }
+        let points: Vec<_> = finished.moves().iter().map(|m| m.point).collect();
+        assert!(Game::replay(finished.setting.clone(), &points, false, Arc::new(First)).is_err());
+        let unfinished = &points[..points.len() - 2];
+        assert!(Game::replay(finished.setting.clone(), unfinished, false, Arc::new(First)).is_ok());
+    }
+
+    #[test]
+    fn continue_with_rejects_identity_changes_and_keeps_display_preferences() {
+        let base = Setting {
+            mode: Mode::TwoPlayers,
+            ..Setting::default()
+        };
+        for altered in [
+            Setting {
+                mode: Mode::Cpu,
+                ..base.clone()
+            },
+            Setting {
+                level: Level::Strong,
+                ..base.clone()
+            },
+            Setting {
+                player: Color::White,
+                ..base.clone()
+            },
+            Setting {
+                size: 10,
+                ..base.clone()
+            },
+        ] {
+            let mut game = Game::empty(base.clone(), Arc::new(First)).unwrap();
+            assert!(!game.continue_with(&altered));
+            assert_eq!(game.setting.mode as i32, base.mode as i32);
+            assert!(game.take_events().is_empty());
+        }
+        let mut game = Game::empty(base, Arc::new(First)).unwrap();
+        let changed = Setting {
+            assist: Assist::Off,
+            speed: Speed::Slow,
+            end_anim: false,
+            ..game.setting.clone()
+        };
+        assert!(game.continue_with(&changed));
+        assert_eq!(game.setting.assist, Assist::Off);
+        assert_eq!(game.setting.speed, Speed::Slow);
+        assert!(!game.setting.end_anim);
     }
 }
