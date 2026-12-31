@@ -1,6 +1,14 @@
 # ReversiRust
 
+[![CI](https://github.com/yuta-yoshinaga/reversirust/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/yuta-yoshinaga/reversirust/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/yuta-yoshinaga/reversirust)](https://github.com/yuta-yoshinaga/reversirust/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 ブラウザで遊べるリバーシです。ルールの判定と CPU の思考は、Rust で書いたサーバーが行います。
+
+**[遊んでみる](https://reversirust.onrender.com/)**（しばらくアクセスがないとサーバーが止まるため、最初の表示に時間がかかることがあります。サーバーが止まっても、同じブラウザなら続きから遊べます）
+
+<img src="docs/images/board.png" alt="対局中の画面" width="480">
 
 ## できること
 
