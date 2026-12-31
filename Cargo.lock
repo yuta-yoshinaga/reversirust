@@ -375,12 +375,15 @@ dependencies = [
  "axum",
  "form_urlencoded",
  "http-body-util",
+ "hyper",
+ "hyper-util",
  "mime_guess",
  "rand",
  "serde",
  "serde_json",
  "sha2",
  "tokio",
+ "tokio-io-timeout",
  "tower",
 ]
 
@@ -493,6 +496,7 @@ version = "1.55.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec"
 dependencies = [
+ "bytes",
  "libc",
  "mio",
  "pin-project-lite",
@@ -500,6 +504,16 @@ dependencies = [
  "socket2",
  "tokio-macros",
  "windows-link 0.101.0",
+]
+
+[[package]]
+name = "tokio-io-timeout"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bd86198d9ee903fedd2f9a2e72014287c0d9167e4ae43b5853007205dda1b76"
+dependencies = [
+ "pin-project-lite",
+ "tokio",
 ]
 
 [[package]]
