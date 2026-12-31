@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, master]
+  pull_request:
+    branches: [develop, master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+jobs:
+  hook-tests:
+    name: Hook Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/shared-hooks.sh check
+      - run: scripts/hooks-test.sh
+
+  rust:
+    name: Rust Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - run: .claude/receipt-check.sh
+
+  docker-image:
+    name: Docker Image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -t reversirust .
+      - run: scripts/smoke-image.sh reversirust
+
+  shared-page:
+    name: Shared Page
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/shared-page.sh check
+
+  # Run the browser tests of the shared page, from reversigo, against this server.
+  browser-tests:
+    name: Browser Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: reversigo/e2e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read shared page tag
+        id: page
+        run: echo "tag=$(cat scripts/shared-page.version)" >> "$GITHUB_OUTPUT"
+        working-directory: .
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: yuta-yoshinaga/reversigo
+          ref: ${{ steps.page.outputs.tag }}
+          path: reversigo
+      - run: rustup toolchain install && cargo build --release --locked
+        working-directory: .
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: npm ci
+      - run: npx playwright install --with-deps --only-shell chromium webkit
+      - name: Prepare the Rust server
+        run: |
+          printf 'module.exports = () => {};\n' > global-setup.js
+          mkdir -p .bin
+          cp ../../target/release/reversirust .bin/server
+      - run: npm test

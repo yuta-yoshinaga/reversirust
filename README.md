@@ -57,7 +57,7 @@ docker run --rm -p 8080:8080 reversirust
 | `src/infrastructure/` | HTTP ルート、Cookie、セッション、静的ファイル |
 | `public/` | 画面（HTML、CSS、JavaScript） |
 
-画面の `public/` は reversigo v1.9.3 の複製です。違いは `index.html` の起動行で `storage: 'rust'` を指定している点だけです。画面を直すときは reversigo 側を直してください。画面とサーバーのやり取りは[画面とサーバーの契約](https://github.com/yuta-yoshinaga/reversigo/blob/develop/docs/page-server-contract.md)を参照してください。
+画面の `public/` は reversigo v1.9.3 の複製です。違いは `index.html` の起動行と `og:image` のホストの 2 か所です。`scripts/shared-page.sh check` で確かめられます。画面を直すときは reversigo 側を直してください。画面とサーバーのやり取りは[画面とサーバーの契約](https://github.com/yuta-yoshinaga/reversigo/blob/develop/docs/page-server-contract.md)を参照してください。
 
 ### Go 版との一致
 
@@ -95,6 +95,8 @@ tests/golden/generate.sh <reversigo の場所> v1.9.3
 | `./.claude/receipt-check.sh` | 整形、clippy、全試験 |
 | `cargo test` | テスト |
 | `cargo build --release` | リリースビルド |
+| `scripts/shared-page.sh check` | 共通画面の複製を確認 |
+| `scripts/smoke-image.sh reversirust` | Docker イメージを確認 |
 
 ## ライセンス
 
