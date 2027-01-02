@@ -52,6 +52,8 @@ docker run --rm -p 8080:8080 reversirust
 
 ## 仕組み
 
+コードの説明は [API ドキュメント](https://yuta-yoshinaga.github.io/reversirust/) で読めます。`develop` にマージするたびに更新されます。
+
 ブラウザは、押されたマスの座標をサーバーに送ります。サーバーは石を置けるかを判定し、CPU の手まで進めて、描画の指示を JSON で返します。対局はメモリ上のセッションに保存します。セッションは最後の利用から 24 時間で期限切れになり、最大 10,000 件まで保持します。セッションが失われたときは、Cookie に保存した対局から作り直します。
 
 サーバーは次のように構成しています。
@@ -66,8 +68,6 @@ docker run --rm -p 8080:8080 reversirust
 | `public/` | 画面（HTML、CSS、JavaScript） |
 
 画面の `public/` は reversigo v2.0.0 の複製です。違いは `index.html` の起動行と `og:image` のホストの 2 か所です。`scripts/shared-page.sh check` で確かめられます。画面を直すときは reversigo 側を直してください。画面とサーバーのやり取りは[画面とサーバーの契約](https://github.com/yuta-yoshinaga/reversigo/blob/develop/docs/page-server-contract.md)を参照してください。
-
-コードの説明は [API ドキュメント](https://yuta-yoshinaga.github.io/reversirust/) で読めます。`develop` にマージするたびに更新されます。
 
 ### Go 版との一致
 
@@ -86,7 +86,7 @@ tests/golden/generate.sh <reversigo の場所> v1.9.3
 - 接続の時間制限が一部異なります。要求のヘッダーがそろうまで待つ時間は、応答後に次の要求を待つ間も含めて 1 回 180 秒までです（Go 版はヘッダーが 10 秒、次の要求待ちが 180 秒）。送信は 60 秒進まなければ切ります（Go 版は応答全体で 60 秒）。本文の受信は 30 秒までです（Go 版はヘッダーと本文を合わせて 30 秒）
 - `para` の検査が一部異なります。項目名の大文字と小文字を区別し、値が `null` の項目は受け付けません。画面はこのような値を送りません
 
-## ほかの言語の版
+## ほかの版
 
 同じリバーシを、ほかの言語でも作っています。
 
@@ -114,6 +114,10 @@ PC に入れて遊ぶアプリもあります。
 | `scripts/api-docs.sh` | API ドキュメントを `_site/` に作成 |
 | `scripts/shared-page.sh check` | 共通画面の複製を確認 |
 | `scripts/smoke-image.sh reversirust` | Docker イメージを確認 |
+
+ほかのコマンドと開発の決まりは [CLAUDE.md](CLAUDE.md) にあります。変更は `develop` 向けの Pull Request で送ってください。
+
+`master` にマージすると[本番環境](https://reversirust.onrender.com/)に反映され、[Release](https://github.com/yuta-yoshinaga/reversirust/releases) も作られます。
 
 ## ライセンス
 
