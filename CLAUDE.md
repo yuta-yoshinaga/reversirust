@@ -35,6 +35,8 @@ The authoritative page and server contract is [reversigo's `docs/page-server-con
 
 The files in `.claude/hooks/shared-hooks.manifest` are exact copies from repo-standards, at the commit in `scripts/shared-hooks.conf`. CI fails when a copy differs. Change them in repo-standards, then run `scripts/shared-hooks.sh sync <SHA>` here with a commit of its `main`. Run `scripts/hooks-test.sh` after changing `.claude/` or `.agents/`.
 
+The direction of dependencies follows `docs/design.md` of repo-standards. CI checks it with `scripts/check_design.py` from there.
+
 ## Skills, agents, and rules
 
 Use `.claude/skills/land-pr` to check required PR gates and `.claude/skills/mutation-proof` to verify that a focused Rust test catches a mutation. The `vacuous-test-hunter` agent reviews Rust tests for assertions that miss claimed behavior. Repository contracts and Rust development rules are in `.agents/rules/` and `.claude/rules/rust.md`.

@@ -1,10 +1,7 @@
 //! Stone colors used by the board and page protocol.
 
-use serde::{Deserialize, Serialize};
-
 /// A stone color; an empty square is represented by `None`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "u8", into = "u8")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Color {
     /// First player color.
     Black,
@@ -64,5 +61,7 @@ mod tests {
         assert_eq!(Color::from_page_number(0), None);
         assert_eq!(Color::Black.opponent(), Color::White);
         assert_eq!(Color::White.page_number(), 2);
+        assert_eq!(Color::try_from(1), Ok(Color::Black));
+        assert_eq!(u8::from(Color::White), 2);
     }
 }
