@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use super::presenter::WebPresenter;
-use crate::domain::{Game, Setting};
+use crate::domain::Game;
 use crate::usecase::{Interactor, Presenter};
 
 /// HTTP response category selected by a controller command.
@@ -39,13 +39,7 @@ pub fn execute(form: &HashMap<String, String>, game: &mut Game, lost: bool) -> R
     let mut interactor = Interactor::new(game, &presenter);
     let (status, body) = match command {
         "setSetting" | "resume" => {
-            let setting = match form.get("para").map(String::as_str) {
-                Some("null") => Ok(Setting::default()),
-                Some(value) => serde_json::from_str::<Setting>(value)
-                    .map_err(|error| error.to_string())
-                    .and_then(|setting| setting.validate().map(|()| setting)),
-                None => Err("missing setting".to_owned()),
-            };
+            let setting = super::setting_parser::parse(form.get("para").map(String::as_str));
             match setting.and_then(|setting| {
                 if command == "resume" {
                     interactor.resume(setting)
